@@ -368,15 +368,20 @@ export function ServerPage() {
 
       <div className="space-y-3">
         <h2 className="text-lg">Allowlist</h2>
+        <p className="text-xs text-muted">
+          Remove updates the running server immediately. Bedrock otherwise writes its
+          old list back over the file.
+        </p>
         <form
           className="flex flex-wrap gap-2 items-end"
           onSubmit={async (e) => {
             e.preventDefault();
             try {
-              await addAllowlist(allowName);
+              const saved = await addAllowlist(allowName);
               setAllowName("");
               await queryClient.invalidateQueries({ queryKey: ["allowlist"] });
-              setMessage("Allowlist updated.");
+              setMessage(saved.note ?? "Allowlist updated.");
+              setError(null);
             } catch (err) {
               setError(err instanceof ApiError ? err.message : "Allowlist failed");
             }
@@ -404,10 +409,12 @@ export function ServerPage() {
                   variant="danger"
                   onClick={async () => {
                     try {
-                      await removeAllowlist(name);
+                      const saved = await removeAllowlist(name);
                       await queryClient.invalidateQueries({
                         queryKey: ["allowlist"],
                       });
+                      setMessage(saved.note ?? "Removed from the allowlist.");
+                      setError(null);
                     } catch (err) {
                       setError(err instanceof ApiError ? err.message : "Remove failed");
                     }

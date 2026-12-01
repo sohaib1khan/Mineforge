@@ -10,6 +10,7 @@ from app.core.config import Settings, clear_settings_cache, get_settings
 from app.core.errors import ConflictError, ForbiddenError, NotFoundError
 from app.services import allowlist as allowlist_service
 from app.services import help_guides, lockout
+from app.services.docker_client import set_docker_client_override
 from app.services.paths import resolve_under
 
 
@@ -50,11 +51,11 @@ def test_allowlist_and_permissions(
     clear_settings_cache()
     settings = get_settings()
     entries = allowlist_service.add_allowlist_entry(settings, name="player_one")
-    assert any(e.get("name") == "player_one" for e in entries)
+    assert any(e.get("name") == "player_one" for e in entries.entries)
     with pytest.raises(ConflictError):
         allowlist_service.add_allowlist_entry(settings, name="player_one")
     removed = allowlist_service.remove_allowlist_entry(settings, "player_one")
-    assert all(e.get("name") != "player_one" for e in removed)
+    assert all(e.get("name") != "player_one" for e in removed.entries)
     with pytest.raises(NotFoundError):
         allowlist_service.remove_allowlist_entry(settings, "missing_player")
 
@@ -66,6 +67,41 @@ def test_allowlist_and_permissions(
     cleared = allowlist_service.remove_permission(settings, "2535400000000001")
     assert all(e.get("xuid") != "2535400000000001" for e in cleared)
     clear_settings_cache()
+
+
+def test_remove_reloads_running_bedrock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = tmp_path / "data"
+    data.mkdir()
+    monkeypatch.setenv("MINEFORGE_DATA_DIR", str(data))
+    monkeypatch.setenv("MINEFORGE_SECRET_KEY", "test-secret-key-not-real")
+    clear_settings_cache()
+    settings = get_settings()
+
+    class _Running:
+        def __init__(self) -> None:
+            self.commands: list[str] = []
+
+        def status(self) -> object:
+            return type("Status", (), {"running": True})()
+
+        def send_command(self, command: str) -> None:
+            self.commands.append(command)
+
+    fake = _Running()
+    set_docker_client_override(fake)  # type: ignore[arg-type]
+    try:
+        allowlist_service.add_allowlist_entry(settings, name="player_one")
+        removed = allowlist_service.remove_allowlist_entry(settings, "Player_One")
+    finally:
+        set_docker_client_override(None)
+        clear_settings_cache()
+
+    assert removed.entries == []
+    assert "running server" in removed.note
+    assert 'allowlist remove "player_one"' in fake.commands
+    assert fake.commands[-1] == "allowlist reload"
 
 
 def test_allowlist_write_permission_error_is_app_error(

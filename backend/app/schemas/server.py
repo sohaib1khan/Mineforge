@@ -99,6 +99,7 @@ class AllowlistEntry(BaseModel):
 
 class AllowlistResponse(BaseModel):
     entries: list[dict[str, Any]]
+    note: str | None = None
 
 
 class AllowlistAddRequest(BaseModel):

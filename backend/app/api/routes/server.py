@@ -194,7 +194,7 @@ def add_allowlist(
     settings: SettingsDep,
     admin: AdminCsrfDep,
 ) -> AllowlistResponse:
-    entries = allowlist_service.add_allowlist_entry(
+    updated = allowlist_service.add_allowlist_entry(
         settings, name=body.name, xuid=body.xuid
     )
     record_audit(
@@ -205,7 +205,7 @@ def add_allowlist(
         ip=get_client_ip(request),
     )
     session.commit()
-    return AllowlistResponse(entries=entries)
+    return AllowlistResponse(entries=updated.entries, note=updated.note)
 
 
 @router.delete("/allowlist/{name}", response_model=AllowlistResponse)
@@ -216,7 +216,7 @@ def delete_allowlist(
     settings: SettingsDep,
     admin: AdminCsrfDep,
 ) -> AllowlistResponse:
-    entries = allowlist_service.remove_allowlist_entry(settings, name)
+    updated = allowlist_service.remove_allowlist_entry(settings, name)
     record_audit(
         session,
         action="server.allowlist_remove",
@@ -225,7 +225,7 @@ def delete_allowlist(
         ip=get_client_ip(request),
     )
     session.commit()
-    return AllowlistResponse(entries=entries)
+    return AllowlistResponse(entries=updated.entries, note=updated.note)
 
 
 @router.get("/permissions", response_model=PermissionsResponse)

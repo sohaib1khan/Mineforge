@@ -95,6 +95,7 @@ export type ConsoleLinesResponse = {
 
 export type AllowlistResponse = {
   entries: Array<Record<string, unknown>>;
+  note?: string | null;
 };
 
 export type PermissionsResponse = {
