@@ -721,6 +721,7 @@ def _run_world_reset(
         f"Resetting {folder} to original upload (backup #{baseline_backup_id})",
     )
 
+    ops.checkpoint(operation_id)
     if path.is_dir() and (path / "level.dat").is_file():
         ops.append_log(session, operation_id, f"Pre-reset backup of {folder}")
         backup_service.create_backup_sync(
@@ -740,6 +741,7 @@ def _run_world_reset(
     stopped = False
     try:
         # Always stop if running — restore swaps files under /data/worlds safely.
+        ops.checkpoint(operation_id)
         if was_running:
             ops.append_log(session, operation_id, "Stopping Bedrock for reset restore")
             try:
@@ -752,6 +754,7 @@ def _run_world_reset(
             docker.stop(timeout=45)
             stopped = True
 
+        ops.checkpoint(operation_id)
         backup_service.restore_archive_to_world_folder(
             session,
             settings,

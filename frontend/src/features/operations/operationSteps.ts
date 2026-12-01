@@ -201,6 +201,16 @@ export function deriveOperationSteps(
   });
 }
 
+export function isOpenOperation(status: string | undefined): boolean {
+  return status === "queued" || status === "running";
+}
+
+export function confirmStopJob(): boolean {
+  return window.confirm(
+    "Stop this job and clear it from the queue? A stuck switch or backup will be marked failed so you can try again. If Bedrock stays stopped, start it from the Server page.",
+  );
+}
+
 export function operationTitle(type: string | undefined): string {
   switch (type) {
     case "switch":

@@ -407,6 +407,14 @@ export async function fetchOperations(limit = 50): Promise<OperationListResponse
   return request<OperationListResponse>(`/api/operations?limit=${limit}`);
 }
 
+export async function cancelOperation(operationId: number): Promise<OperationResponse> {
+  return request<OperationResponse>(
+    `/api/operations/${operationId}/cancel`,
+    { method: "POST" },
+    { csrf: true },
+  );
+}
+
 export async function fetchOperation(operationId: number): Promise<OperationResponse> {
   return request<OperationResponse>(`/api/operations/${operationId}`);
 }

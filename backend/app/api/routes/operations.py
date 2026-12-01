@@ -6,11 +6,11 @@ import asyncio
 import json
 from collections.abc import AsyncIterator
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
 from sqlmodel import Session
 
-from app.api.deps import AuthDep, SessionDep
+from app.api.deps import AdminCsrfDep, AuthDep, SessionDep, get_client_ip
 from app.db.session import get_engine
 from app.schemas.operations import OperationListResponse, OperationResponse
 from app.services import operations as ops
@@ -43,6 +43,25 @@ def active_operation(session: SessionDep, _auth: AuthDep) -> OperationResponse |
         except Exception:
             return None
     return OperationResponse.model_validate(ops.operation_to_dict(running))
+
+
+@router.post("/{operation_id}/cancel", response_model=OperationResponse)
+def cancel_operation(
+    operation_id: int,
+    request: Request,
+    session: SessionDep,
+    auth: AdminCsrfDep,
+) -> OperationResponse:
+    """Stop a queued or running job and release the queue lock."""
+
+    op = ops.cancel_operation(
+        session,
+        operation_id,
+        user_id=auth.user.id,
+        actor=auth.user.username,
+        ip=get_client_ip(request),
+    )
+    return OperationResponse.model_validate(ops.operation_to_dict(op))
 
 
 @router.get("/{operation_id}", response_model=OperationResponse)

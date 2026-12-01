@@ -29,7 +29,7 @@ UI: http://localhost:18080 (`MINEFORGE_HOST_PORT`).
 - Restore is admin-only; a pre-restore backup is taken first; failures roll the world folder back.
 - Retention: `MINEFORGE_BACKUP_RETENTION_DAYS` (default 7); newest backup per world is kept.
 - Nightly backup runs at 05:15 UTC; retention at 06:00 UTC.
-- Only one risky operation runs at a time (global lock).
+- Only one risky operation runs at a time (global lock). Admins can **Stop** a queued or running job from the Job queue in the web UI; that fails the job and releases the lock without waiting for a wedged console command.
 
 ## Phase 4 notes
 

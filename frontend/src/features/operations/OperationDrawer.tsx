@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { Button } from "../../components/ui/Button";
 import { Icon, Icons } from "../../components/icons";
-import { fetchOperation } from "../../lib/api";
+import { useAuth } from "../auth/AuthContext";
+import { cancelOperation, fetchOperation } from "../../lib/api";
 import type { OperationResponse } from "../../lib/types";
 import {
+  confirmStopJob,
   deriveOperationSteps,
+  isOpenOperation,
   operationTitle,
   type OperationStep,
   type StepState,
@@ -61,10 +65,27 @@ function StepRow({ step, index }: { step: OperationStep; index: number }) {
 }
 
 export function OperationDrawer({ operationId, onClose, onFinished }: Props) {
+  const { user } = useAuth();
+  const queryClient = useQueryClient();
   const [op, setOp] = useState<OperationResponse | null>(null);
   const [expanded, setExpanded] = useState(false);
+  const [stopError, setStopError] = useState<string | null>(null);
   const logRef = useRef<HTMLPreElement>(null);
   const finishedRef = useRef(false);
+  const isAdmin = user?.role === "admin";
+  const stop = useMutation({
+    mutationFn: (id: number) => cancelOperation(id),
+    onSuccess: async (latest) => {
+      setStopError(null);
+      setOp(latest);
+      if (terminal.has(latest.status) && !finishedRef.current) {
+        finishedRef.current = true;
+        onFinished?.(latest);
+      }
+      await queryClient.invalidateQueries({ queryKey: ["operations"] });
+    },
+    onError: (err: Error) => setStopError(err.message),
+  });
 
   useEffect(() => {
     finishedRef.current = false;
@@ -217,10 +238,24 @@ export function OperationDrawer({ operationId, onClose, onFinished }: Props) {
         >
           {expanded ? "Hide log" : "Show log"}
         </button>
-        {op?.rollback_performed ? (
-          <p className="text-xs text-warning">Automatic rollback ran.</p>
-        ) : null}
+        <div className="flex items-center gap-2">
+          {op?.rollback_performed ? (
+            <p className="text-xs text-warning">Automatic rollback ran.</p>
+          ) : null}
+          {isAdmin && isOpenOperation(status) ? (
+            <Button
+              variant="danger"
+              disabled={stop.isPending || operationId == null}
+              onClick={() => {
+                if (operationId != null && confirmStopJob()) stop.mutate(operationId);
+              }}
+            >
+              Stop
+            </Button>
+          ) : null}
+        </div>
       </div>
+      {stopError ? <p className="px-4 pb-2 text-xs text-danger">{stopError}</p> : null}
 
       {expanded ? (
         <pre

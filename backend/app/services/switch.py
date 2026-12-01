@@ -341,6 +341,7 @@ def _run_switch(
             except Exception as exc:
                 ops.append_log(session, operation_id, f"Warn say failed: {exc}")
             for remaining in range(seconds, 0, -5):
+                ops.checkpoint(operation_id)
                 ops.append_log(session, operation_id, f"Countdown: {remaining}s")
                 time.sleep(min(5, remaining))
         elif skip_countdown:
@@ -365,6 +366,7 @@ def _run_switch(
             )
 
         # 3) Backup current world
+        ops.checkpoint(operation_id)
         if from_folder and from_world_id is not None:
             from_path = worlds_service.world_path(settings, from_folder)
             if from_path.is_dir():
@@ -388,6 +390,7 @@ def _run_switch(
                     ) from exc
 
         # 4) Stop
+        ops.checkpoint(operation_id)
         if was_running:
             ops.append_log(session, operation_id, "Stopping Bedrock")
             try:
@@ -398,6 +401,7 @@ def _run_switch(
             docker.stop(timeout=45)
 
         # 5) Switch level-name (+ optional gamemode/difficulty from target metadata)
+        ops.checkpoint(operation_id)
         ops.append_log(session, operation_id, f"Setting level-name={to_folder}")
         target = worlds_service.get_world(session, to_world_id)
         updates: dict[str, str] = {"level-name": to_folder}
@@ -427,6 +431,7 @@ def _run_switch(
         # A concurrent addon test-revert can restart Bedrock between our earlier
         # stop and this point; docker.start() alone would be a no-op and leave
         # the previous world loaded while server.properties already changed.
+        ops.checkpoint(operation_id)
         ops.append_log(
             session,
             operation_id,

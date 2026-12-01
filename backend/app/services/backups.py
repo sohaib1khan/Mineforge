@@ -682,7 +682,9 @@ def _live_copy_world(
         )
         time.sleep(0.5)
         ops.append_log(session, operation_id, "Polling save query until files ready")
-        file_map = _poll_save_query_files(settings, world_dir)
+        file_map = _poll_save_query_files(
+            settings, world_dir, operation_id=operation_id
+        )
         ops.append_log(
             session, operation_id, f"Copying {len(file_map)} files from save query"
         )
@@ -769,7 +771,9 @@ def _assert_save_query_matches_world(
     )
 
 
-def _poll_save_query_files(settings: Settings, world_dir: Path) -> dict[str, int]:
+def _poll_save_query_files(
+    settings: Settings, world_dir: Path, operation_id: int | None = None
+) -> dict[str, int]:
     """Re-issue ``save query`` until Bedrock reports files ready to copy.
 
     Raises:
@@ -782,6 +786,8 @@ def _poll_save_query_files(settings: Settings, world_dir: Path) -> dict[str, int
     desync_seen: dict[str, int] | None = None
 
     while time.monotonic() < deadline:
+        if operation_id is not None:
+            ops.checkpoint(operation_id)
         status = get_docker_client(settings).status()
         if not status.running:
             raise AppError(

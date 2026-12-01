@@ -17,12 +17,15 @@ from sqlmodel import Session, col, select
 from app.core.errors import AppError, ConflictError, NotFoundError
 from app.db.session import get_engine
 from app.models.operation import Operation, OperationStatus, OperationType
+from app.services.audit import record_audit
 
 logger = logging.getLogger(__name__)
 
 _process_lock = threading.Lock()
 _subscribers_lock = threading.Lock()
 _subscribers: dict[int, list[threading.Event]] = {}
+_cancel_lock = threading.Lock()
+_cancel_requested: set[int] = set()
 _active_operation_id: int | None = None
 
 
@@ -217,10 +220,14 @@ def acquire_lock(session: Session, operation_id: int) -> None:
 
 
 def release_lock(operation_id: int | None = None) -> None:
-    """Release the global lock if held by this operation (or any if None)."""
+    """Release the global lock if this operation still owns it.
+
+    Pass ``None`` to force-release (process startup). A finished worker must
+    not unlock a newer job that started after an admin cancel.
+    """
 
     global _active_operation_id
-    if operation_id is not None and _active_operation_id not in {None, operation_id}:
+    if operation_id is not None and _active_operation_id != operation_id:
         return
     _active_operation_id = None
     if _process_lock.locked():
@@ -228,6 +235,78 @@ def release_lock(operation_id: int | None = None) -> None:
             _process_lock.release()
         except RuntimeError:
             pass
+
+
+def request_cancel(operation_id: int) -> None:
+    """Ask the worker for this job to stop at its next checkpoint."""
+
+    with _cancel_lock:
+        _cancel_requested.add(operation_id)
+
+
+def is_cancelled(operation_id: int) -> bool:
+    """True after an admin cancel for this operation id."""
+
+    with _cancel_lock:
+        return operation_id in _cancel_requested
+
+
+def clear_cancel(operation_id: int) -> None:
+    """Drop a cancel flag once the worker has finished."""
+
+    with _cancel_lock:
+        _cancel_requested.discard(operation_id)
+
+
+def checkpoint(operation_id: int) -> None:
+    """Stop the current job if an admin cancelled it.
+
+    Raises:
+        AppError: when this operation was cancelled.
+    """
+
+    if is_cancelled(operation_id):
+        raise AppError("Cancelled by admin")
+
+
+def cancel_operation(
+    session: Session,
+    operation_id: int,
+    *,
+    user_id: int | None,
+    actor: str,
+    ip: str | None,
+) -> Operation:
+    """Fail a queued or running job and release the global lock.
+
+    The worker may still be blocked in Docker for a few seconds. The lock is
+    released immediately so the next switch, backup, or reset can start. The
+    worker sees the cancel flag and will not record success.
+
+    Raises:
+        NotFoundError: unknown operation.
+        ConflictError: the job already finished.
+    """
+
+    op = get_operation(session, operation_id)
+    if op.status not in {OperationStatus.QUEUED, OperationStatus.RUNNING}:
+        label = op.status.value if isinstance(op.status, OperationStatus) else op.status
+        raise ConflictError(f"Operation {operation_id} is already {label}")
+    request_cancel(operation_id)
+    append_log(session, operation_id, f"Cancelled by {actor}")
+    record_audit(
+        session,
+        action="operation.cancel",
+        user_id=user_id,
+        target=str(operation_id),
+        details={
+            "type": op.type.value if isinstance(op.type, OperationType) else op.type
+        },
+        ip=ip,
+    )
+    op = set_status(session, operation_id, OperationStatus.FAILED)
+    release_lock(operation_id)
+    return op
 
 
 def subscribe(operation_id: int) -> threading.Event:
@@ -269,11 +348,29 @@ def run_in_background(
     def _runner() -> None:
         with Session(get_engine()) as session:
             try:
+                if is_cancelled(operation_id):
+                    _mark_cancelled(session, operation_id)
+                    return
                 acquire_lock(session, operation_id)
+                current = get_operation(session, operation_id)
+                if is_cancelled(operation_id) or current.status not in {
+                    OperationStatus.QUEUED,
+                    OperationStatus.RUNNING,
+                }:
+                    if current.status in {
+                        OperationStatus.QUEUED,
+                        OperationStatus.RUNNING,
+                    }:
+                        _mark_cancelled(session, operation_id)
+                    return
                 set_status(session, operation_id, OperationStatus.RUNNING)
                 append_log(session, operation_id, "Operation started")
                 work(session, operation_id)
                 op = get_operation(session, operation_id)
+                if is_cancelled(operation_id):
+                    if op.status in {OperationStatus.QUEUED, OperationStatus.RUNNING}:
+                        _mark_cancelled(session, operation_id)
+                    return
                 if op.status == OperationStatus.RUNNING:
                     set_status(session, operation_id, OperationStatus.SUCCEEDED)
                     append_log(session, operation_id, "Operation succeeded")
@@ -298,10 +395,21 @@ def run_in_background(
                         "Could not record failure for operation %s", operation_id
                     )
             finally:
+                clear_cancel(operation_id)
                 release_lock(operation_id)
 
     thread = threading.Thread(target=_runner, name=f"mf-op-{operation_id}", daemon=True)
     thread.start()
+
+
+def _mark_cancelled(session: Session, operation_id: int) -> None:
+    """Record a cancel if the job has not already left the queue."""
+
+    op = get_operation(session, operation_id)
+    if op.status not in {OperationStatus.QUEUED, OperationStatus.RUNNING}:
+        return
+    append_log(session, operation_id, "Cancelled by admin")
+    set_status(session, operation_id, OperationStatus.FAILED)
 
 
 def operation_to_dict(op: Operation) -> dict[str, Any]:
@@ -330,6 +438,8 @@ def reset_locks_for_tests() -> None:
     _active_operation_id = None
     with _subscribers_lock:
         _subscribers.clear()
+    with _cancel_lock:
+        _cancel_requested.clear()
     if _process_lock.locked():
         try:
             _process_lock.release()

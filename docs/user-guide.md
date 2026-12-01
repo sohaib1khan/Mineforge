@@ -85,6 +85,7 @@ Creating or importing only **adds** a folder. Existing worlds stay put until you
 - Admins can **Restore**, **Save to device**, or **Delete** backups (world and add-on library archives download to your browser).
 - Restore takes a safety backup first and rolls back automatically if startup fails.
 - Watch live progress in the operation drawer.
+- While a job is queued or running, a **Job queue** sits at the top of every page. Admins can **Stop** a stuck switch, backup, reset, or add-on job there. That marks it failed and unlocks the queue. If Bedrock stays stopped afterward, start it from **Server**.
 
 ## Server & console (admin)
 

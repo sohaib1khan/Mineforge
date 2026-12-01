@@ -7,6 +7,7 @@ import { Icon, Icons } from "../components/icons";
 import { OfflineBanner } from "../components/OfflineBanner";
 import { Button } from "../components/ui/Button";
 import { useAuth } from "../features/auth/AuthContext";
+import { OperationQueue } from "../features/operations/OperationQueue";
 import { useTheme } from "../features/theme/ThemeContext";
 import { fetchStreamStatus } from "../lib/api";
 import { APP_DISPLAY_NAME, AUTHOR_NAME, AUTHOR_URL } from "./constants";
@@ -162,6 +163,7 @@ export function AppShell() {
           className="mx-auto w-full max-w-5xl flex-1 px-4 py-6 page-enter pb-24 md:pb-6"
           tabIndex={-1}
         >
+          <OperationQueue />
           <Outlet />
         </main>
 
