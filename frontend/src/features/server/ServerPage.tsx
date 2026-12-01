@@ -26,6 +26,7 @@ import {
 import type { NetworkStatusResponse } from "../../lib/types";
 import { useAuth } from "../auth/AuthContext";
 import { ContainerActivity } from "./ContainerActivity";
+import { WorldOptionsCard } from "./WorldOptionsCard";
 
 export function ServerPage() {
   const { user } = useAuth();
@@ -318,6 +319,18 @@ export function ServerPage() {
           </ul>
         </div>
       </div>
+
+      <WorldOptionsCard
+        onMessage={(text) => {
+          setMessage(text);
+          setError(null);
+        }}
+        onError={(text) => {
+          if (!text) return;
+          setError(text);
+          setMessage(null);
+        }}
+      />
 
       <form className="space-y-4" onSubmit={onSaveProps}>
         <h2 className="text-lg">server.properties</h2>

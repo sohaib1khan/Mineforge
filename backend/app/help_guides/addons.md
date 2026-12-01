@@ -2,7 +2,7 @@
 
 - Prefer packs with both **behavior (BP)** and **resource (RP)** halves. MineForge flags missing pairs.
 - **Marketplace / encrypted** packs cannot load on a dedicated server — they are detected and skipped.
-- Packs that need **Beta APIs / experiments** require experiments enabled in the world (`level.dat`) before import; the server cannot toggle that remotely.
+- Packs that need **Beta APIs / experiments** require those experiments enabled on the world. Admins can turn them on under **Server → World options** (writes `level.dat` and restarts Bedrock). Turning an experiment on disables achievements for that world.
 - World-embedded packs from imports are preserved when applying a profile.
 - Large packs slow phone joins; check download size on the Add-ons per-world tab.
 

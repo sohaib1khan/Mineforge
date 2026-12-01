@@ -83,6 +83,31 @@ class PropertiesUpdateRequest(BaseModel):
     updates: dict[str, str] = Field(min_length=1)
 
 
+class ExperimentOption(BaseModel):
+    key: str
+    group: str
+    label: str
+    description: str
+    enabled: bool
+
+
+class WorldOptionsResponse(BaseModel):
+    level_name: str
+    spawn_radius: int
+    cheats_enabled: bool
+    education_edition: bool
+    experiments: list[ExperimentOption]
+    restarted: bool = False
+    note: str | None = None
+
+
+class WorldOptionsUpdateRequest(BaseModel):
+    spawn_radius: int = Field(ge=0, le=128)
+    cheats_enabled: bool
+    education_edition: bool
+    experiments: dict[str, bool] = Field(default_factory=dict)
+
+
 class ConsoleCommandRequest(BaseModel):
     command: str = Field(min_length=1, max_length=500)
 

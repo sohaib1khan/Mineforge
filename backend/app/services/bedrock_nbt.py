@@ -210,9 +210,194 @@ def patch_level_dat_ints(
     if uid is not None and gid is not None:
         try:
             os.chown(path, uid, gid)
-        except PermissionError:
+        except OSError:
             logger.warning("Could not chown %s to %s:%s", path, uid, gid)
     return patched
+
+
+class _TagLoc:
+    """Where one named tag lives inside a parsed ``level.dat``."""
+
+    def __init__(
+        self,
+        tag_type: int,
+        payload_offset: int,
+        end_tag_offset: int | None,
+        children: dict[str, _TagLoc],
+    ) -> None:
+        self.tag_type = tag_type
+        self.payload_offset = payload_offset
+        self.end_tag_offset = end_tag_offset
+        self.children = children
+
+
+def _index_compound(reader: _Reader) -> tuple[dict[str, _TagLoc], int]:
+    """Index a compound. Returns children and the offset of its TAG_END byte."""
+
+    children: dict[str, _TagLoc] = {}
+    while True:
+        tag_type = reader.u8()
+        if tag_type == TAG_END:
+            return children, reader.offset - 1
+        name = reader.string()
+        payload_offset = reader.offset
+        if tag_type == TAG_COMPOUND:
+            nested, end_tag = _index_compound(reader)
+            children[name] = _TagLoc(tag_type, payload_offset, end_tag, nested)
+            continue
+        _ = _read_payload(reader, tag_type)
+        children[name] = _TagLoc(tag_type, payload_offset, None, {})
+
+
+def _index_level_dat(raw: bytes) -> tuple[dict[str, _TagLoc], int]:
+    """Index the root compound of a Bedrock ``level.dat`` payload."""
+
+    if len(raw) < 8:
+        raise AppError("level.dat too small")
+    reader = _Reader(raw, offset=8)
+    tag_type = reader.u8()
+    if tag_type != TAG_COMPOUND:
+        raise AppError("level.dat root is not a compound")
+    _ = reader.string()
+    return _index_compound(reader)
+
+
+def _encode_named_tag(tag_type: int, name: str, value: int) -> bytes:
+    """Encode one little-endian named byte or int tag."""
+
+    raw_name = name.encode("utf-8")
+    if len(raw_name) > 65535:
+        raise AppError("NBT name is too long")
+    head = bytes([tag_type]) + struct.pack("<H", len(raw_name)) + raw_name
+    if tag_type == TAG_BYTE:
+        if not 0 <= int(value) <= 255:
+            raise AppError(f"{name} must be a byte")
+        return head + bytes([int(value)])
+    if tag_type == TAG_INT:
+        return head + struct.pack("<i", int(value))
+    raise AppError(f"Unsupported NBT patch type for {name}")
+
+
+def _write_inplace(data: bytearray, loc: _TagLoc, value: int) -> None:
+    if loc.tag_type == TAG_BYTE:
+        if not 0 <= int(value) <= 255:
+            raise AppError("NBT byte out of range")
+        data[loc.payload_offset] = int(value)
+        return
+    if loc.tag_type == TAG_INT:
+        struct.pack_into("<i", data, loc.payload_offset, int(value))
+        return
+    raise AppError("Cannot patch this NBT type in place")
+
+
+def apply_level_dat_tags(
+    path: Path,
+    updates: dict[tuple[str, ...], tuple[int, int]],
+    *,
+    uid: int | None = None,
+    gid: int | None = None,
+) -> list[str]:
+    """Set root or one-level-nested byte/int tags in a Bedrock ``level.dat``.
+
+    Existing tags are overwritten in place. Missing tags are inserted, including
+    a new ``experiments`` compound when that parent is absent. The 4-byte length
+    header is rewritten to match the payload. Callers must not write while
+    Bedrock has the world loaded.
+
+    ``updates`` maps a tag path (``("cheatsEnabled",)`` or
+    ``("experiments", "gametest")``) to ``(tag_type, value)``.
+
+    Returns:
+        Dotted names of tags that were written.
+
+    Raises:
+        AppError: missing file, corrupt NBT, a type mismatch, or a path deeper
+        than one compound.
+    """
+
+    if not updates:
+        return []
+    if not path.is_file():
+        raise AppError("level.dat not found", status_code=404)
+    raw = path.read_bytes()
+    children, root_end = _index_level_dat(raw)
+    data = bytearray(raw)
+    written: list[str] = []
+    inserts: dict[int, list[bytes]] = {}
+
+    def queue(at: int, blob: bytes, label: str) -> None:
+        inserts.setdefault(at, []).append(blob)
+        written.append(label)
+
+    pending_experiments: list[tuple[str, int, int]] = []
+    experiments = children.get("experiments")
+
+    for tag_path, (tag_type, value) in updates.items():
+        if len(tag_path) == 1:
+            name = tag_path[0]
+            loc = children.get(name)
+            label = name
+            if loc is None:
+                queue(root_end, _encode_named_tag(tag_type, name, value), label)
+                continue
+            if loc.tag_type != tag_type:
+                raise AppError(f"level.dat field {name} has an unexpected type")
+            _write_inplace(data, loc, value)
+            written.append(label)
+            continue
+        if len(tag_path) != 2 or tag_path[0] != "experiments":
+            raise AppError("Unsupported level.dat path: " + ".".join(tag_path))
+        name = tag_path[1]
+        label = f"experiments.{name}"
+        if experiments is None or experiments.tag_type != TAG_COMPOUND:
+            pending_experiments.append((name, tag_type, value))
+            written.append(label)
+            continue
+        loc = experiments.children.get(name)
+        if loc is None:
+            if experiments.end_tag_offset is None:
+                raise AppError("experiments compound is missing its end tag")
+            queue(
+                experiments.end_tag_offset,
+                _encode_named_tag(tag_type, name, value),
+                label,
+            )
+            continue
+        if loc.tag_type != tag_type:
+            raise AppError(f"level.dat field {label} has an unexpected type")
+        _write_inplace(data, loc, value)
+        written.append(label)
+
+    if pending_experiments:
+        if experiments is not None and experiments.tag_type != TAG_COMPOUND:
+            raise AppError("level.dat experiments field is not a compound")
+        body = b"".join(
+            _encode_named_tag(tag_type, name, value)
+            for name, tag_type, value in pending_experiments
+        )
+        raw_name = b"experiments"
+        blob = (
+            bytes([TAG_COMPOUND])
+            + struct.pack("<H", len(raw_name))
+            + raw_name
+            + body
+            + bytes([TAG_END])
+        )
+        inserts.setdefault(root_end, []).append(blob)
+
+    for offset in sorted(inserts, reverse=True):
+        blob = b"".join(inserts[offset])
+        data[offset:offset] = blob
+
+    _children, new_root_end = _index_level_dat(bytes(data))
+    struct.pack_into("<i", data, 4, new_root_end + 1 - 8)
+    path.write_bytes(data)
+    if uid is not None and gid is not None:
+        try:
+            os.chown(path, uid, gid)
+        except OSError:
+            logger.warning("Could not chown %s to %s:%s", path, uid, gid)
+    return written
 
 
 def level_dat_insight(path: Path) -> dict[str, Any]:

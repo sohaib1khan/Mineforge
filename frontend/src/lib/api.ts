@@ -36,6 +36,8 @@ import type {
   MetricsOverviewResponse,
   NetworkStatusResponse,
   VersionInfoResponse,
+  WorldOptionsResponse,
+  WorldOptionsUpdate,
   WorldProfileResponse,
   WorldResponse,
   WorldAddonEntry,
@@ -269,6 +271,20 @@ export async function updateProperties(
   return request<PropertiesResponse>(
     "/api/server/properties",
     { method: "PUT", body: JSON.stringify({ updates }) },
+    { csrf: true },
+  );
+}
+
+export async function fetchWorldOptions(): Promise<WorldOptionsResponse> {
+  return request<WorldOptionsResponse>("/api/server/world-options");
+}
+
+export async function updateWorldOptions(
+  body: WorldOptionsUpdate,
+): Promise<WorldOptionsResponse> {
+  return request<WorldOptionsResponse>(
+    "/api/server/world-options",
+    { method: "PUT", body: JSON.stringify(body) },
     { csrf: true },
   );
 }

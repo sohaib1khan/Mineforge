@@ -92,6 +92,7 @@ Creating or importing only **adds** a folder. Existing worlds stay put until you
 - Start/stop/restart the Bedrock container, edit safe `server.properties` keys, manage allowlist/ops.
 - **Allowlist Remove** writes `allowlist.json` and tells the running Bedrock to reload it. A file-only edit is overwritten from Bedrock's memory, so the name comes back. Do not set `ALLOW_LIST_USERS` on the Bedrock container — that rebuilds the allowlist from the env list every time the container is created.
 - **Gamemode / difficulty:** saving these also updates the active world's `level.dat` (Bedrock restarts briefly). Turn on **force-gamemode** so existing players pick up the new mode when they rejoin — `server.properties` alone does not override a creative import.
+- **World options** (Server page): respawn radius, the experiment toggles from the Bedrock world screen (including Beta APIs and Drop 4 of 2026), Activate cheats, and Education edition. These live in the active world's `level.dat`. Saving restarts Bedrock. Turning an experiment on disables achievements for that world. Activate cheats also sets `allow-cheats`.
 - **Server** and **Home** show a live Bedrock container panel (Docker status/health, uptime, CPU/RAM/network, ports, mounts, safe env keys, and live `server.properties` highlights). Polls every few seconds.
 - Warnings surface problems like OOM kills, unhealthy healthchecks, or a set `LEVEL_NAME` env that can undo world switches.
 - Live console send + stream.

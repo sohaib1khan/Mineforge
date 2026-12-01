@@ -26,11 +26,14 @@ from app.schemas.server import (
     PropertiesResponse,
     PropertiesUpdateRequest,
     ServerStatusResponse,
+    WorldOptionsResponse,
+    WorldOptionsUpdateRequest,
 )
 from app.services import allowlist as allowlist_service
 from app.services import network as network_service
 from app.services import server as server_service
 from app.services import server_props
+from app.services import world_options as world_options_service
 from app.services.audit import record_audit
 from app.services.docker_client import get_docker_client
 
@@ -124,6 +127,41 @@ def update_properties(
         ip=get_client_ip(request),
     )
     return PropertiesResponse.model_validate(result)
+
+
+@router.get("/world-options", response_model=WorldOptionsResponse)
+def get_world_options(settings: SettingsDep, _admin: AdminDep) -> WorldOptionsResponse:
+    """Read experiments, cheats, and respawn radius for the active world."""
+
+    return WorldOptionsResponse.model_validate(
+        world_options_service.read_world_options(settings)
+    )
+
+
+@router.put("/world-options", response_model=WorldOptionsResponse)
+def put_world_options(
+    body: WorldOptionsUpdateRequest,
+    request: Request,
+    session: SessionDep,
+    settings: SettingsDep,
+    admin: AdminCsrfDep,
+) -> WorldOptionsResponse:
+    """Save world experiments, cheats, and respawn radius (admin).
+
+    Restarts Bedrock when the active world's level.dat changes.
+    """
+
+    result = world_options_service.update_world_options(
+        session,
+        settings,
+        spawn_radius=body.spawn_radius,
+        cheats_enabled=body.cheats_enabled,
+        education_edition=body.education_edition,
+        experiments=body.experiments,
+        user_id=admin.user.id,
+        ip=get_client_ip(request),
+    )
+    return WorldOptionsResponse.model_validate(result)
 
 
 @router.get("/network", response_model=NetworkStatusResponse)

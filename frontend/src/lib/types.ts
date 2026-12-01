@@ -89,6 +89,31 @@ export type PropertiesResponse = {
   note?: string | null;
 };
 
+export type ExperimentOption = {
+  key: string;
+  group: string;
+  label: string;
+  description: string;
+  enabled: boolean;
+};
+
+export type WorldOptionsResponse = {
+  level_name: string;
+  spawn_radius: number;
+  cheats_enabled: boolean;
+  education_edition: boolean;
+  experiments: ExperimentOption[];
+  restarted?: boolean;
+  note?: string | null;
+};
+
+export type WorldOptionsUpdate = {
+  spawn_radius: number;
+  cheats_enabled: boolean;
+  education_edition: boolean;
+  experiments: Record<string, boolean>;
+};
+
 export type ConsoleLinesResponse = {
   lines: Array<{ ts: string; stream: string; text: string }>;
 };
