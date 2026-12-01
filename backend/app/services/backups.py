@@ -28,6 +28,7 @@ from app.models.operation import OperationType
 from app.models.user import UserRole
 from app.services import console as console_service
 from app.services import operations as ops
+from app.services import server_props
 from app.services import worlds as worlds_service
 from app.services.archive_safety import (
     atomic_replace_dir,
@@ -93,6 +94,16 @@ def get_backup(session: Session, backup_id: int) -> Backup:
     if backup is None:
         raise NotFoundError("Backup not found")
     return backup
+
+
+def _world_is_loaded(settings: Settings, world_folder: str) -> bool:
+    """True when Bedrock's level-name is this folder (live save-query is safe)."""
+
+    try:
+        props = server_props.read_properties(settings)
+    except Exception:
+        return False
+    return (props.get("level-name") or "").strip() == world_folder
 
 
 def get_original_backup(session: Session, world_id: int) -> Backup | None:
@@ -311,6 +322,68 @@ def start_manual_backup(
     return ops.operation_to_dict(ops.get_operation(session, operation_id))
 
 
+def start_world_snapshot(
+    session: Session,
+    settings: Settings,
+    *,
+    world_id: int,
+    user_id: int,
+    role: UserRole,
+    ip: str | None,
+) -> dict[str, Any]:
+    """Queue a retained snapshot of one world (admin).
+
+    Snapshots are not removed by retention. If this world is not the one
+    Bedrock has loaded, the folder is copied cold so save-query cannot
+    archive the wrong world.
+    """
+
+    if role != UserRole.ADMIN:
+        raise ForbiddenError("Admin access required to snapshot a world")
+    world = worlds_service.get_world(session, world_id)
+    worlds_service.validate_world_folder(
+        worlds_service.world_path(settings, world.folder_name)
+    )
+    op = ops.create_operation(
+        session,
+        op_type=OperationType.BACKUP,
+        params={
+            "world_id": world.id,
+            "world_folder": world.folder_name,
+            "kind": BackupKind.SNAPSHOT.value,
+        },
+        started_by=user_id,
+    )
+    wid = world.id
+    folder = world.folder_name
+    assert wid is not None
+    record_audit(
+        session,
+        action="backup.snapshot_start",
+        user_id=user_id,
+        target=folder,
+        details={"operation_id": op.id},
+        ip=ip,
+    )
+    session.commit()
+    operation_id = op.id
+    assert operation_id is not None
+
+    def work(worker_session: Session, oid: int) -> None:
+        _run_backup(
+            worker_session,
+            settings,
+            operation_id=oid,
+            world_id=wid,
+            world_folder=folder,
+            kind=BackupKind.SNAPSHOT,
+            created_by=user_id,
+        )
+
+    ops.run_in_background(operation_id, work)
+    return ops.operation_to_dict(ops.get_operation(session, operation_id))
+
+
 def start_restore(
     session: Session,
     settings: Settings,
@@ -423,8 +496,8 @@ def apply_retention(session: Session, settings: Settings) -> int:
     removed = 0
     for backup in backups:
         assert backup.id is not None
-        if backup.kind == BackupKind.ORIGINAL:
-            # Never auto-delete upload baselines used by world Reset.
+        if backup.kind in {BackupKind.ORIGINAL, BackupKind.SNAPSHOT}:
+            # Upload baselines and admin snapshots stay until deleted by hand.
             continue
         if backup.world_folder not in seen_folders:
             seen_folders.add(backup.world_folder)
@@ -525,18 +598,20 @@ def _run_backup(
     worlds_service.validate_world_folder(world_dir)
     docker = get_docker_client(settings)
     status = docker.status()
+    loaded = _world_is_loaded(settings, world_folder)
 
     staging = Path(
         tempfile.mkdtemp(prefix="mf-backup-", dir=str(backups_dir(settings)))
     )
     staged_world = staging / world_folder
     try:
-        if status.running:
+        if status.running and loaded:
             ops.append_log(session, operation_id, "Live backup: save hold")
             _live_copy_world(settings, world_dir, staged_world, operation_id, session)
         else:
+            reason = "server offline" if not status.running else "world is not loaded"
             ops.append_log(
-                session, operation_id, "Cold backup: server offline, copying folder"
+                session, operation_id, f"Cold backup: {reason}, copying folder"
             )
             copy_tree(world_dir, staged_world)
 
@@ -924,12 +999,7 @@ def _run_restore(
         if swapped and old_dir.is_dir():
             ops.append_log(session, operation_id, "Rolling back world folder swap")
             try:
-                if world_dir.exists():
-                    failed = work_root / "failed-world"
-                    if failed.exists():
-                        shutil.rmtree(failed, ignore_errors=True)
-                    world_dir.replace(failed)
-                old_dir.replace(world_dir)
+                atomic_replace_dir(old_dir, world_dir)
                 _chown_tree(world_dir, settings.bedrock_uid, settings.bedrock_gid)
                 if was_running:
                     docker.start()
@@ -983,14 +1053,20 @@ def create_backup_sync(
     staged = staging / world_folder
     try:
         docker = get_docker_client(settings)
-        if docker.status().running:
+        loaded = _world_is_loaded(settings, world_folder)
+        if docker.status().running and loaded:
             if operation_id is None:
                 # Minimal op-less live copy: use a throwaway log via console only
                 _live_copy_world_no_op(settings, world_dir, staged)
             else:
                 _live_copy_world(settings, world_dir, staged, operation_id, session)
         else:
-            log("Cold backup: copying folder")
+            reason = (
+                "server offline"
+                if not docker.status().running
+                else "world is not loaded"
+            )
+            log(f"Cold backup: {reason}, copying folder")
             copy_tree(world_dir, staged)
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
         archive_path = (

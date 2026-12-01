@@ -737,45 +737,65 @@ def _run_world_reset(
             session, operation_id, "No level.dat yet — skipping pre-reset backup"
         )
 
-    # Always stop if running — restore swaps files under /data/worlds safely.
-    if was_running:
-        ops.append_log(session, operation_id, "Stopping Bedrock for reset restore")
-        try:
-            from app.services import console as console_service
+    stopped = False
+    try:
+        # Always stop if running — restore swaps files under /data/worlds safely.
+        if was_running:
+            ops.append_log(session, operation_id, "Stopping Bedrock for reset restore")
+            try:
+                from app.services import console as console_service
 
-            console_service.send_command(settings, "stop", actor="world_reset")
-            time.sleep(2)
-        except Exception:
-            pass
-        docker.stop(timeout=45)
+                console_service.send_command(settings, "stop", actor="world_reset")
+                time.sleep(2)
+            except Exception:
+                pass
+            docker.stop(timeout=45)
+            stopped = True
 
-    backup_service.restore_archive_to_world_folder(
-        session,
-        settings,
-        archive=Path(baseline.path),
-        world_folder=folder,
-        world_dir=path,
-        operation_id=operation_id,
-    )
+        backup_service.restore_archive_to_world_folder(
+            session,
+            settings,
+            archive=Path(baseline.path),
+            world_folder=folder,
+            world_dir=path,
+            operation_id=operation_id,
+        )
 
-    world = get_world(session, world_id)
-    world.size_bytes = dir_size(path) if path.is_dir() else 0
-    world.needs_experiments = False
-    session.add(world)
-    session.commit()
-
-    if was_running or is_active:
-        ops.append_log(session, operation_id, "Starting Bedrock after reset restore")
-        docker.start()
-        from app.services.switch import backup_service_wait_healthy
-
-        backup_service_wait_healthy(settings, session, operation_id)
         world = get_world(session, world_id)
         world.size_bytes = dir_size(path) if path.is_dir() else 0
-        if is_active:
-            world.last_played_at = datetime.now(UTC)
+        world.needs_experiments = False
         session.add(world)
         session.commit()
+
+        if was_running or is_active:
+            ops.append_log(
+                session, operation_id, "Starting Bedrock after reset restore"
+            )
+            docker.start()
+            from app.services.switch import backup_service_wait_healthy
+
+            backup_service_wait_healthy(settings, session, operation_id)
+            world = get_world(session, world_id)
+            world.size_bytes = dir_size(path) if path.is_dir() else 0
+            if is_active:
+                world.last_played_at = datetime.now(UTC)
+            session.add(world)
+            session.commit()
+    except Exception as exc:
+        ops.append_log(session, operation_id, f"Reset failed: {exc}")
+        if stopped:
+            try:
+                ops.append_log(
+                    session, operation_id, "Restarting Bedrock after failed reset"
+                )
+                docker.start()
+            except Exception as start_exc:
+                ops.append_log(
+                    session,
+                    operation_id,
+                    f"Could not restart Bedrock: {start_exc}",
+                )
+        raise
 
     record_audit(
         session,

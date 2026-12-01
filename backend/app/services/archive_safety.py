@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import io
 import os
+import secrets
 import shutil
 import tarfile
 import time
@@ -197,8 +199,25 @@ def _safe_join(root: Path, relative: str) -> Path:
     return candidate
 
 
+def _replace_across_devices(src: Path, dest: Path) -> None:
+    """Move ``src`` onto ``dest``, copying when they live on different filesystems."""
+
+    try:
+        src.replace(dest)
+        return
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+    shutil.copytree(src, dest, symlinks=False)
+    shutil.rmtree(src, ignore_errors=True)
+
+
 def atomic_replace_dir(src: Path, dest: Path, *, backup: Path | None = None) -> None:
-    """Atomically swap dest with src. Optionally move old dest to backup.
+    """Replace ``dest`` with ``src``.
+
+    Stages the incoming tree on ``dest``'s filesystem so the final rename stays
+    atomic. ``/data`` and ``/app-data`` are often different Docker volumes, and
+    ``Path.replace`` across them raises ``EXDEV``.
 
     Raises:
         AppError: on filesystem failures.
@@ -207,21 +226,35 @@ def atomic_replace_dir(src: Path, dest: Path, *, backup: Path | None = None) -> 
     if not src.is_dir():
         raise AppError("Swap source is not a directory")
     dest.parent.mkdir(parents=True, exist_ok=True)
+    token = secrets.token_hex(4)
+    staged = dest.parent / f".mf-in-{token}"
+    old_local = dest.parent / f".mf-out-{token}"
     try:
+        shutil.copytree(src, staged, symlinks=False)
         if dest.exists():
+            dest.replace(old_local)
+            try:
+                staged.replace(dest)
+            except OSError:
+                if not dest.exists() and old_local.exists():
+                    old_local.replace(dest)
+                raise
             if backup is not None:
+                backup.parent.mkdir(parents=True, exist_ok=True)
                 if backup.exists():
                     shutil.rmtree(backup)
-                dest.replace(backup)
-            else:
-                tmp_old = dest.with_name(dest.name + ".mf-old")
-                if tmp_old.exists():
-                    shutil.rmtree(tmp_old)
-                dest.replace(tmp_old)
-                shutil.rmtree(tmp_old, ignore_errors=True)
-        src.replace(dest)
+                _replace_across_devices(old_local, backup)
+            elif old_local.exists():
+                shutil.rmtree(old_local, ignore_errors=True)
+        else:
+            staged.replace(dest)
     except OSError as exc:
         raise AppError(f"Failed to swap directories: {exc}") from exc
+    finally:
+        if staged.exists():
+            shutil.rmtree(staged, ignore_errors=True)
+        if old_local.exists() and backup is None:
+            shutil.rmtree(old_local, ignore_errors=True)
 
 
 def copy_tree(src: Path, dest: Path) -> None:

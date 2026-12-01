@@ -42,7 +42,9 @@
 - MineForge warns in-game, backs up the current world, stops Bedrock, changes `level-name`, starts, and health-checks.
 - If the new world fails to come up, it rolls back automatically.
 - While other players are online, either everyone approves (2 minutes) or an admin **Force switch**.
-- Admins can create, import `.mcworld`, export, rename, clone, **reset**, and delete (not the active world for delete).
+- Admins can create, import `.mcworld`, export, rename, clone, **Save snapshot**, **Restore snapshot**, **reset**, and delete (not the active world for delete).
+- **Snapshot** is a safe point of that world. It is kept until you delete it (retention does not remove it). Restore puts that snapshot back after a safety backup.
+- **Reset** restores the original upload. It also takes a safety backup first. If restore fails, Bedrock is started again.
 - **Reset** restores the **original upload baseline** (taken on import), not an empty landscape. Current files are safety-backed-up first; name/folder/add-on profile stay. If no original exists yet, MineForge promotes the oldest backup for that world.
 - If you run Bedrock via itzg separately: do **not** set `LEVEL_NAME` (or `GAMEMODE` / `DIFFICULTY`) in that container’s env — itzg will overwrite `server.properties` on every start and undo switches.
 

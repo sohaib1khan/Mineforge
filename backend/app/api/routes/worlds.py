@@ -165,6 +165,29 @@ def rename_world(
     return _world(settings, world)
 
 
+@router.post("/{world_id}/snapshot", response_model=WorldResetResponse)
+def snapshot_world(
+    world_id: int,
+    request: Request,
+    session: SessionDep,
+    settings: SettingsDep,
+    auth: AdminCsrfDep,
+) -> WorldResetResponse:
+    """Save a retained snapshot of this world (admin)."""
+
+    from app.services import backups as backup_service
+
+    operation = backup_service.start_world_snapshot(
+        session,
+        settings,
+        world_id=world_id,
+        user_id=auth.user.id,  # type: ignore[arg-type]
+        role=auth.user.role,
+        ip=get_client_ip(request),
+    )
+    return WorldResetResponse(operation=OperationResponse.model_validate(operation))
+
+
 @router.post("/{world_id}/reset", response_model=WorldResetResponse)
 def reset_world(
     world_id: int,

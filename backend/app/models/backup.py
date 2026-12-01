@@ -17,6 +17,8 @@ class BackupKind(StrEnum):
     PRE_ADDON = "pre_addon"
     # First import / capture; used by Reset and never auto-deleted.
     ORIGINAL = "original"
+    # Admin safe point. Kept until deleted; not subject to retention.
+    SNAPSHOT = "snapshot"
 
 
 class Backup(SQLModel, table=True):

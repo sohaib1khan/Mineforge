@@ -11,12 +11,15 @@ import {
   cloneWorld,
   createWorld,
   deleteWorld,
+  fetchBackups,
   fetchWorlds,
   importWorld,
   renameWorld,
   resetWorld,
+  restoreBackup,
+  snapshotWorld,
 } from "../../lib/api";
-import type { WorldResponse } from "../../lib/types";
+import type { BackupResponse, WorldResponse } from "../../lib/types";
 import { useAuth } from "../auth/AuthContext";
 import { OperationDrawer } from "../operations/OperationDrawer";
 import { SwitchDialog } from "./SwitchDialog";
@@ -123,6 +126,45 @@ export function WorldsPage() {
       toast.push(err.message, "error");
     },
   });
+
+  const backupsQuery = useQuery({
+    queryKey: ["backups"],
+    queryFn: () => fetchBackups(),
+    enabled: isAdmin,
+  });
+
+  const snapshotMutation = useMutation({
+    mutationFn: snapshotWorld,
+    onSuccess: (data) => {
+      setError(null);
+      setOperationId(data.operation.id);
+      toast.push("Snapshot started. It is kept until you delete it.", "info");
+      void queryClient.invalidateQueries({ queryKey: ["backups"] });
+    },
+    onError: (err: Error) => {
+      setError(err.message);
+      toast.push(err.message, "error");
+    },
+  });
+
+  const restoreSnapshotMutation = useMutation({
+    mutationFn: restoreBackup,
+    onSuccess: (data) => {
+      setError(null);
+      setOperationId(data.operation.id);
+      toast.push("Restoring snapshot.", "info");
+    },
+    onError: (err: Error) => {
+      setError(err.message);
+      toast.push(err.message, "error");
+    },
+  });
+
+  function latestSnapshot(worldId: number): BackupResponse | undefined {
+    return (backupsQuery.data?.backups ?? [])
+      .filter((b) => b.world_id === worldId && b.kind === "snapshot")
+      .sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""))[0];
+  }
 
   const worlds = listQuery.data?.worlds ?? [];
 
@@ -282,6 +324,34 @@ export function WorldsPage() {
                     >
                       Export
                     </a>
+                    <Button
+                      variant="secondary"
+                      disabled={snapshotMutation.isPending}
+                      onClick={() => snapshotMutation.mutate(w.id)}
+                    >
+                      Save snapshot
+                    </Button>
+                    {latestSnapshot(w.id) ? (
+                      <Button
+                        variant="secondary"
+                        disabled={restoreSnapshotMutation.isPending}
+                        onClick={() => {
+                          const snap = latestSnapshot(w.id);
+                          if (!snap) return;
+                          const when = formatWhen(snap.created_at);
+                          if (
+                            window.confirm(
+                              `Restore the latest snapshot of "${w.display_name}" (${when})? ` +
+                                `Current files are backed up first. Snapshots stay until you delete them.`,
+                            )
+                          ) {
+                            restoreSnapshotMutation.mutate(snap.id);
+                          }
+                        }}
+                      >
+                        Restore snapshot
+                      </Button>
+                    ) : null}
                     <Button
                       variant="secondary"
                       disabled={resetMutation.isPending}
