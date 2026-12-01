@@ -34,18 +34,29 @@ function Switch({
       type="button"
       role="switch"
       aria-checked={checked}
-      aria-label={label}
+      aria-label={`${label}: ${checked ? "on" : "off"}`}
       onClick={() => onChange(!checked)}
-      className={`relative mt-1 h-7 w-12 shrink-0 rounded-full border border-border transition-colors ${
-        checked ? "bg-primary" : "bg-bg"
+      className={`mt-0.5 inline-flex shrink-0 items-center gap-2 rounded-md border px-2 py-1.5 transition-colors duration-[var(--motion-fast)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+        checked
+          ? "border-primary/70 bg-primary/20 text-primary"
+          : "border-border bg-surface/80 text-muted"
       }`}
     >
       <span
         aria-hidden
-        className={`absolute top-0.5 h-5 w-5 rounded-full bg-text transition-transform ${
-          checked ? "translate-x-6" : "translate-x-0.5"
+        className={`relative h-6 w-11 rounded-full border transition-colors duration-[var(--motion-fast)] ${
+          checked ? "border-primary bg-primary" : "border-border bg-bg"
         }`}
-      />
+      >
+        <span
+          className={`absolute top-1 left-1 h-3.5 w-3.5 rounded-full bg-text transition-transform duration-[var(--motion-fast)] ease-[var(--ease-out)] ${
+            checked ? "translate-x-5" : "translate-x-0"
+          }`}
+        />
+      </span>
+      <span className="min-w-8 text-left font-pixel text-[11px] tracking-wide">
+        {checked ? "On" : "Off"}
+      </span>
     </button>
   );
 }
