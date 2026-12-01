@@ -7,6 +7,8 @@ configured Bedrock container name.
 from __future__ import annotations
 
 import logging
+import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol
@@ -19,6 +21,10 @@ from app.core.config import Settings, get_settings
 from app.core.errors import AppError, NotFoundError
 
 logger = logging.getLogger(__name__)
+
+# attach_socket has no HTTP timeout. A wedged Bedrock stdin must not pin the
+# operation thread (and the SQLite writer) until the process is restarted.
+COMMAND_SEND_TIMEOUT_SECONDS = 8.0
 
 
 class DockerUnavailableError(AppError):
@@ -147,6 +153,34 @@ class BedrockDocker(Protocol):
     def follow_logs(
         self, since: datetime | None = None, *, tail: int | None = None
     ) -> Any: ...
+
+
+def call_with_timeout(fn: Callable[[], None], timeout: float, message: str) -> None:
+    """Run ``fn`` and raise ``AppError`` if it is still running after ``timeout``.
+
+    The timed-out call is left on a daemon thread until the socket unblocks.
+    Raises the original ``AppError`` when ``fn`` fails before the deadline.
+    """
+
+    error: list[BaseException] = []
+
+    def _run() -> None:
+        try:
+            fn()
+        except BaseException as exc:  # noqa: BLE001 — re-raised on the caller thread
+            error.append(exc)
+
+    worker = threading.Thread(target=_run, name="mf-docker-call", daemon=True)
+    worker.start()
+    worker.join(timeout)
+    if worker.is_alive():
+        raise AppError(message, status_code=504)
+    if not error:
+        return
+    exc = error[0]
+    if isinstance(exc, AppError):
+        raise exc
+    raise exc
 
 
 def filter_safe_env(env_list: list[Any]) -> dict[str, str]:
@@ -647,20 +681,33 @@ class DockerSdkClient:
             raise AppError("Bedrock container is not running", status_code=409)
 
         payload = (cleaned + "\n").encode("utf-8")
-        try:
-            socket = container.attach_socket(
-                params={"stdin": 1, "stream": 1, "stdout": 0, "stderr": 0}
-            )
+
+        def _attach_and_send() -> None:
             try:
-                # docker SDK may return a socket wrapper with ._sock
-                raw = getattr(socket, "_sock", socket)
-                raw.sendall(payload)
-            finally:
-                close = getattr(socket, "close", None)
-                if callable(close):
-                    close()
-        except (APIError, OSError, DockerException) as exc:
-            raise AppError(f"Failed to send command: {exc}", status_code=502) from exc
+                socket = container.attach_socket(
+                    params={"stdin": 1, "stream": 1, "stdout": 0, "stderr": 0}
+                )
+                try:
+                    # docker SDK may return a socket wrapper with ._sock
+                    raw = getattr(socket, "_sock", socket)
+                    settimeout = getattr(raw, "settimeout", None)
+                    if callable(settimeout):
+                        settimeout(COMMAND_SEND_TIMEOUT_SECONDS)
+                    raw.sendall(payload)
+                finally:
+                    close = getattr(socket, "close", None)
+                    if callable(close):
+                        close()
+            except (APIError, OSError, DockerException) as exc:
+                raise AppError(
+                    f"Failed to send command: {exc}", status_code=502
+                ) from exc
+
+        call_with_timeout(
+            _attach_and_send,
+            COMMAND_SEND_TIMEOUT_SECONDS,
+            "Timed out sending console command to Bedrock",
+        )
 
     def follow_logs(self, since: datetime | None = None, *, tail: int | None = None):
         """Yield complete log lines from the Bedrock container.

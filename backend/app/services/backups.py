@@ -782,6 +782,12 @@ def _poll_save_query_files(settings: Settings, world_dir: Path) -> dict[str, int
     desync_seen: dict[str, int] | None = None
 
     while time.monotonic() < deadline:
+        status = get_docker_client(settings).status()
+        if not status.running:
+            raise AppError(
+                "Bedrock stopped during the pre-switch backup. "
+                "Start the server, then try the switch again."
+            )
         mark = _console_mark()
         console_service.send_command(settings, "save query", actor="backup")
         remaining = deadline - time.monotonic()

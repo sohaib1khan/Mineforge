@@ -1,6 +1,16 @@
 """Parse Bedrock save query file lists."""
 
-from app.services.backups import _file_map_covers_db, parse_save_query_files
+from pathlib import Path
+
+import pytest
+from app.core.config import get_settings
+from app.core.errors import AppError
+from app.services.backups import (
+    _file_map_covers_db,
+    _poll_save_query_files,
+    parse_save_query_files,
+)
+from app.services.docker_client import ContainerStatus, set_docker_client_override
 
 
 def test_parse_save_query_paths_and_sizes() -> None:
@@ -61,3 +71,29 @@ def test_parse_save_query_paths_with_spaces() -> None:
     assert result["Helixx World/db/MANIFEST-001386"] == 10694
     assert result["Helixx World/level.dat"] == 3054
     assert _file_map_covers_db(result, "Helixx World")
+
+
+def test_poll_save_query_aborts_when_bedrock_stopped(
+    app_data_dir: Path, tmp_path: Path
+) -> None:
+    world = tmp_path / "TestWorld"
+    (world / "db").mkdir(parents=True)
+
+    class _Stopped:
+        def status(self) -> ContainerStatus:
+            return ContainerStatus(
+                name="bedrock",
+                exists=True,
+                running=False,
+                status="exited",
+                started_at=None,
+                image=None,
+                exit_code=0,
+            )
+
+        def send_command(self, command: str) -> None:
+            raise AssertionError("should not send when Bedrock is stopped")
+
+    set_docker_client_override(_Stopped())  # type: ignore[arg-type]
+    with pytest.raises(AppError, match="Bedrock stopped"):
+        _poll_save_query_files(get_settings(), world)

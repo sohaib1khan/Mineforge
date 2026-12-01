@@ -25,7 +25,7 @@ UI: http://localhost:18080 (`MINEFORGE_HOST_PORT`).
 ## Phase 3 notes
 
 - **Backup now** (any signed-in user) backs up the active `level-name` world.
-- Live backups work while players are online (save hold/query/resume).
+- Live backups work while players are online (save hold/query/resume). A console command that Bedrock does not accept within 8 seconds fails the backup instead of holding the operation lock. If Bedrock stops mid-backup, the switch fails immediately so you can start the server and retry.
 - Restore is admin-only; a pre-restore backup is taken first; failures roll the world folder back.
 - Retention: `MINEFORGE_BACKUP_RETENTION_DAYS` (default 7); newest backup per world is kept.
 - Nightly backup runs at 05:15 UTC; retention at 06:00 UTC.

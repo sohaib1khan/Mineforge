@@ -140,7 +140,8 @@ def recover_orphaned_operations(session: Session) -> int:
 def append_log(session: Session, operation_id: int, line: str) -> Operation:
     """Append a timestamped line to the operation log and notify SSE subscribers.
 
-    Commits so SSE clients see progress promptly.
+    Commits so SSE clients see progress promptly, then commits again after
+    refresh so the read transaction does not hold the SQLite lock.
     """
 
     op = get_operation(session, operation_id)
@@ -150,6 +151,9 @@ def append_log(session: Session, operation_id: int, line: str) -> Operation:
     session.add(op)
     session.commit()
     session.refresh(op)
+    # refresh() opens a read transaction. Commit it so SQLite is not locked
+    # for the whole time the caller waits on Docker (save query, health).
+    session.commit()
     _notify(operation_id)
     return op
 
@@ -179,6 +183,7 @@ def set_status(
     session.add(op)
     session.commit()
     session.refresh(op)
+    session.commit()
     _notify(operation_id)
     return op
 
