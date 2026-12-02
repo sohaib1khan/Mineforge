@@ -22,6 +22,8 @@ class LobbyTvResponse(BaseModel):
     enabled: bool
     title: str
     playback_mode: str = "next"
+    splash_enabled: bool = True
+    splash_message: str = "Welcome to MineForge.\nYour host welcomes you."
     items: list[LobbyTvItemResponse] = Field(default_factory=list)
     item_count: int = 0
     updated_at: str | None = None
@@ -32,6 +34,11 @@ class LobbyTvUpdateRequest(BaseModel):
     enabled: bool
     title: str = Field(default="Lobby TV", max_length=128)
     playback_mode: Literal["manual", "next", "replay"] = "next"
+    splash_enabled: bool = True
+    splash_message: str = Field(
+        default="Welcome to MineForge.\nYour host welcomes you.",
+        max_length=280,
+    )
 
 
 class LobbyTvYoutubeAddRequest(BaseModel):

@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Icon, Icons } from "../../components/icons";
@@ -54,6 +54,10 @@ export function LobbyMonitor({ isAdmin }: Props) {
   const [title, setTitle] = useState("Lobby TV");
   const [enabled, setEnabled] = useState(false);
   const [playbackMode, setPlaybackMode] = useState<LobbyTvPlaybackMode>("next");
+  const [splashEnabled, setSplashEnabled] = useState(true);
+  const [splashMessage, setSplashMessage] = useState(
+    "Welcome to MineForge.\nYour host welcomes you.",
+  );
   const [youtubeUrl, setYoutubeUrl] = useState("");
   const [youtubeLabel, setYoutubeLabel] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
@@ -66,6 +70,10 @@ export function LobbyMonitor({ isAdmin }: Props) {
       setTitle(data.title);
       setEnabled(data.enabled);
       setPlaybackMode(normalizePlaybackMode(data.playback_mode));
+      setSplashEnabled(Boolean(data.splash_enabled));
+      setSplashMessage(
+        data.splash_message || "Welcome to MineForge.\nYour host welcomes you.",
+      );
       return data;
     },
     refetchInterval: 20_000,
@@ -156,7 +164,13 @@ export function LobbyMonitor({ isAdmin }: Props) {
 
   function onSave(event: FormEvent) {
     event.preventDefault();
-    saveMutation.mutate({ enabled, title, playback_mode: playbackMode });
+    saveMutation.mutate({
+      enabled,
+      title,
+      playback_mode: playbackMode,
+      splash_enabled: splashEnabled,
+      splash_message: splashMessage,
+    });
   }
 
   function onAddYoutube(event: FormEvent) {
@@ -274,6 +288,29 @@ export function LobbyMonitor({ isAdmin }: Props) {
                 </label>
               ))}
             </fieldset>
+
+            <label className="flex items-center justify-between gap-3 text-sm">
+              <span className="text-text">Welcome splash on first view</span>
+              <input
+                type="checkbox"
+                className="h-5 w-5"
+                checked={splashEnabled}
+                onChange={(event) => setSplashEnabled(event.target.checked)}
+              />
+            </label>
+            {splashEnabled ? (
+              <label className="block space-y-1 text-sm">
+                <span className="text-muted">Splash message</span>
+                <textarea
+                  name="lobby_tv_splash"
+                  className="min-h-[4.5rem] w-full rounded-md border border-border bg-bg px-3 py-2 text-sm text-text"
+                  value={splashMessage}
+                  maxLength={280}
+                  onChange={(event) => setSplashMessage(event.target.value)}
+                  placeholder={"Welcome to MineForge.\nYour host welcomes you."}
+                />
+              </label>
+            ) : null}
 
             <Button type="submit" disabled={saveMutation.isPending}>
               {saveMutation.isPending ? "Saving…" : "Save TV settings"}
@@ -464,13 +501,39 @@ function MonitorFrame({
     activeItem?.kind === "youtube"
       ? resolveYoutubeVideoId(activeItem.youtube_url, activeItem.youtube_embed_url)
       : null;
+  const [splashPhase, setSplashPhase] = useState<"pending" | "show" | "done">(
+    "pending",
+  );
+  const splashStarted = useRef(false);
+
+  useEffect(() => {
+    if (!data || loading) return;
+    if (splashStarted.current) return;
+    splashStarted.current = true;
+    const shouldSplash = Boolean(data.enabled && data.splash_enabled);
+    if (!shouldSplash) {
+      setSplashPhase("done");
+      return;
+    }
+    setSplashPhase("show");
+    const fadeTimer = window.setTimeout(() => setSplashPhase("done"), 4800);
+    return () => window.clearTimeout(fadeTimer);
+  }, [data, loading]);
+
+  const showSplash = splashPhase === "show";
+  const mediaReady = splashPhase === "done";
   const playing =
     Boolean(data?.enabled) &&
+    mediaReady &&
     Boolean(
       activeItem &&
       ((activeItem.kind === "youtube" && youtubeId) ||
         (activeItem.kind === "upload" && activeItem.media_url)),
     );
+  const splashLines = (data?.splash_message || "")
+    .split(/\n+/)
+    .map((line) => line.trim())
+    .filter(Boolean);
 
   return (
     <div className="mf-lobby-tv">
@@ -481,15 +544,15 @@ function MonitorFrame({
           </span>
           <span
             className={`inline-flex items-center gap-1.5 font-pixel text-[10px] tracking-wide ${
-              playing ? "text-[#7dff8a]" : "text-[#8a7a62]"
+              playing || showSplash ? "text-[#7dff8a]" : "text-[#8a7a62]"
             }`}
           >
             <span
               className={`h-2 w-2 ${
-                playing ? "bg-[#7dff8a] mf-status-pulse" : "bg-[#5a4d3a]"
+                playing || showSplash ? "bg-[#7dff8a] mf-status-pulse" : "bg-[#5a4d3a]"
               }`}
             />
-            {playing ? "ON AIR" : "STANDBY"}
+            {showSplash ? "WELCOME" : playing ? "ON AIR" : "STANDBY"}
           </span>
         </div>
 
@@ -500,7 +563,11 @@ function MonitorFrame({
             </p>
           ) : null}
 
-          {!loading && data?.enabled && activeItem?.kind === "youtube" && youtubeId ? (
+          {!loading &&
+          mediaReady &&
+          data?.enabled &&
+          activeItem?.kind === "youtube" &&
+          youtubeId ? (
             <LobbyYoutubePlayer
               key={`yt-${activeItem.id}-${mediaEpoch}`}
               videoId={youtubeId}
@@ -511,6 +578,7 @@ function MonitorFrame({
           ) : null}
 
           {!loading &&
+          mediaReady &&
           data?.enabled &&
           activeItem?.kind === "upload" &&
           activeItem.media_url ? (
@@ -527,7 +595,7 @@ function MonitorFrame({
             />
           ) : null}
 
-          {!loading && !playing ? (
+          {!loading && mediaReady && !playing ? (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-6 text-center">
               <div className="mf-lobby-tv__static" aria-hidden />
               <Icon
@@ -539,6 +607,17 @@ function MonitorFrame({
                 Nothing queued yet. An admin can add YouTube links or uploads after
                 signing in.
               </p>
+            </div>
+          ) : null}
+
+          {showSplash ? (
+            <div className="mf-lobby-tv__splash" role="status">
+              <p className="mf-lobby-tv__splash-brand">MineForge</p>
+              <div className="mf-lobby-tv__splash-copy">
+                {splashLines.map((line) => (
+                  <p key={line}>{line}</p>
+                ))}
+              </div>
             </div>
           ) : null}
         </div>

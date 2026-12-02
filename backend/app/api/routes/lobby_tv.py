@@ -45,6 +45,8 @@ def put_lobby_tv(
         enabled=body.enabled,
         title=body.title,
         playback_mode=body.playback_mode,
+        splash_enabled=body.splash_enabled,
+        splash_message=body.splash_message,
         user_id=admin.user.id,
         ip=get_client_ip(request),
     )

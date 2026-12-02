@@ -33,6 +33,7 @@ PLAYBACK_MANUAL = "manual"
 PLAYBACK_NEXT = "next"
 PLAYBACK_REPLAY = "replay"
 ALLOWED_PLAYBACK = frozenset({PLAYBACK_MANUAL, PLAYBACK_NEXT, PLAYBACK_REPLAY})
+DEFAULT_SPLASH_MESSAGE = "Welcome to MineForge.\nYour host welcomes you."
 
 _YOUTUBE_HOSTS = frozenset(
     {
@@ -66,8 +67,8 @@ def media_dir(settings: Settings) -> Path:
     return path
 
 
-def _ensure_playback_mode_column(session: Session) -> None:
-    """Add playback_mode on older SQLite DBs that only ran create_all."""
+def _ensure_settings_columns(session: Session) -> None:
+    """Add newer lobby_tv_settings columns on DBs that only ran create_all."""
 
     bind = session.get_bind()
     if bind is None:
@@ -75,27 +76,54 @@ def _ensure_playback_mode_column(session: Session) -> None:
     with bind.connect() as conn:
         rows = conn.execute(text("PRAGMA table_info(lobby_tv_settings)")).fetchall()
         columns = {str(row[1]) for row in rows}
-        if not columns or "playback_mode" in columns:
+        if not columns:
             return
-        conn.execute(
-            text(
-                "ALTER TABLE lobby_tv_settings "
-                "ADD COLUMN playback_mode VARCHAR(16) NOT NULL DEFAULT 'next'"
+        added: list[str] = []
+        if "playback_mode" not in columns:
+            conn.execute(
+                text(
+                    "ALTER TABLE lobby_tv_settings "
+                    "ADD COLUMN playback_mode VARCHAR(16) NOT NULL DEFAULT 'next'"
+                )
             )
-        )
-        conn.commit()
-    logger.info("Added lobby_tv_settings.playback_mode column")
+            added.append("playback_mode")
+        if "splash_enabled" not in columns:
+            conn.execute(
+                text(
+                    "ALTER TABLE lobby_tv_settings "
+                    "ADD COLUMN splash_enabled BOOLEAN NOT NULL DEFAULT 1"
+                )
+            )
+            added.append("splash_enabled")
+        if "splash_message" not in columns:
+            conn.execute(
+                text(
+                    "ALTER TABLE lobby_tv_settings "
+                    "ADD COLUMN splash_message VARCHAR(280) NOT NULL "
+                    "DEFAULT 'Welcome to MineForge. Your host welcomes you.'"
+                )
+            )
+            added.append("splash_message")
+        if added:
+            conn.commit()
+            logger.info("Added lobby_tv_settings columns: %s", ", ".join(added))
 
 
 def get_or_create_settings(session: Session) -> LobbyTvSettings:
     """Return the singleton lobby TV row, creating defaults if needed."""
 
-    _ensure_playback_mode_column(session)
+    _ensure_settings_columns(session)
     row = session.get(LobbyTvSettings, 1)
     if row is not None:
+        dirty = False
         mode = getattr(row, "playback_mode", None) or PLAYBACK_NEXT
         if mode not in ALLOWED_PLAYBACK:
             row.playback_mode = PLAYBACK_NEXT
+            dirty = True
+        if getattr(row, "splash_message", None) is None:
+            row.splash_message = DEFAULT_SPLASH_MESSAGE
+            dirty = True
+        if dirty:
             session.add(row)
             session.commit()
             session.refresh(row)
@@ -105,6 +133,8 @@ def get_or_create_settings(session: Session) -> LobbyTvSettings:
         enabled=False,
         title="Lobby TV",
         playback_mode=PLAYBACK_NEXT,
+        splash_enabled=True,
+        splash_message=DEFAULT_SPLASH_MESSAGE,
         source_type="none",
         youtube_url="",
         media_filename=None,
@@ -264,11 +294,16 @@ def _public_payload(session: Session, row: LobbyTvSettings) -> dict[str, Any]:
     mode = getattr(row, "playback_mode", None) or PLAYBACK_NEXT
     if mode not in ALLOWED_PLAYBACK:
         mode = PLAYBACK_NEXT
+    splash_message = (getattr(row, "splash_message", None) or "").strip()
+    if not splash_message:
+        splash_message = DEFAULT_SPLASH_MESSAGE
     items = [_item_payload(item, playback_mode=mode) for item in list_items(session)]
     return {
         "enabled": bool(row.enabled),
         "title": row.title or "Lobby TV",
         "playback_mode": mode,
+        "splash_enabled": bool(getattr(row, "splash_enabled", True)),
+        "splash_message": splash_message[:280],
         "items": items,
         "item_count": len(items),
         "updated_at": row.updated_at.isoformat() if row.updated_at else None,
@@ -290,10 +325,12 @@ def update_lobby_tv(
     enabled: bool,
     title: str,
     playback_mode: str,
+    splash_enabled: bool,
+    splash_message: str,
     user_id: int,
     ip: str | None,
 ) -> dict[str, Any]:
-    """Save lobby TV title/enabled/playback (admin). Playlist items are separate.
+    """Save lobby TV title/enabled/playback/splash (admin).
 
     Raises:
         AppError: enabling with an empty playlist or invalid playback mode.
@@ -304,6 +341,7 @@ def update_lobby_tv(
     mode = (playback_mode or PLAYBACK_NEXT).strip().lower()
     if mode not in ALLOWED_PLAYBACK:
         raise AppError("playback_mode must be manual, next, or replay")
+    cleaned_splash = (splash_message or "").strip()[:280] or DEFAULT_SPLASH_MESSAGE
     row = get_or_create_settings(session)
     items = list_items(session)
     want_enabled = bool(enabled)
@@ -312,6 +350,8 @@ def update_lobby_tv(
     row.enabled = want_enabled
     row.title = cleaned_title
     row.playback_mode = mode
+    row.splash_enabled = bool(splash_enabled)
+    row.splash_message = cleaned_splash
     row.updated_at = _utcnow()
     session.add(row)
     record_audit(
@@ -321,6 +361,7 @@ def update_lobby_tv(
         details={
             "enabled": row.enabled,
             "playback_mode": row.playback_mode,
+            "splash_enabled": row.splash_enabled,
             "item_count": len(items),
         },
         ip=ip,
@@ -328,9 +369,10 @@ def update_lobby_tv(
     session.commit()
     session.refresh(row)
     logger.info(
-        "Lobby TV updated enabled=%s playback=%s items=%s",
+        "Lobby TV updated enabled=%s playback=%s splash=%s items=%s",
         row.enabled,
         row.playback_mode,
+        row.splash_enabled,
         len(items),
     )
     payload = _public_payload(session, row)

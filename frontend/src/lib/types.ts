@@ -131,6 +131,8 @@ export type LobbyTvResponse = {
   enabled: boolean;
   title: string;
   playback_mode: LobbyTvPlaybackMode | string;
+  splash_enabled: boolean;
+  splash_message: string;
   items: LobbyTvItem[];
   item_count: number;
   updated_at?: string | null;
@@ -141,6 +143,8 @@ export type LobbyTvUpdate = {
   enabled: boolean;
   title: string;
   playback_mode: LobbyTvPlaybackMode;
+  splash_enabled: boolean;
+  splash_message: string;
 };
 
 export type LobbyTvYoutubeAdd = {

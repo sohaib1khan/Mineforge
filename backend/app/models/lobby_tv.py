@@ -17,6 +17,11 @@ class LobbyTvSettings(SQLModel, table=True):
     title: str = Field(default="Lobby TV", max_length=128)
     # When a clip ends: manual, next (rotate playlist), or replay (loop current).
     playback_mode: str = Field(default="next", max_length=16)
+    splash_enabled: bool = Field(default=True)
+    splash_message: str = Field(
+        default="Welcome to MineForge.\nYour host welcomes you.",
+        max_length=280,
+    )
     # Legacy single-source fields kept so older DBs still load; playlist is authoritative.
     source_type: str = Field(default="none", max_length=16)
     youtube_url: str = Field(default="", max_length=512)

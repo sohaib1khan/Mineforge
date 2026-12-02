@@ -147,9 +147,13 @@ def test_playlist_next_remove_and_toggle(app_data_dir: Path) -> None:
             enabled=False,
             title="Lobby TV",
             playback_mode="replay",
+            splash_enabled=True,
+            splash_message="Welcome to MineForge.\nYour host welcomes you.",
             user_id=1,
             ip=None,
         )
         assert off["enabled"] is False
         assert off["playback_mode"] == "replay"
+        assert off["splash_enabled"] is True
+        assert "Welcome to MineForge" in off["splash_message"]
         assert "loop=1" in (off["items"][0]["youtube_embed_url"] or "")
