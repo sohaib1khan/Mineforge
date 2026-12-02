@@ -89,8 +89,8 @@ Creating or importing only **adds** a folder. Existing worlds stay put until you
 
 ## Lobby TV (login page)
 
-- The **login page** has a shared **Lobby monitor / TV**. Friends see whatever the admin put on it while they sign in.
-- Admins open **Lobby TV** in the sidebar (or `/login`) to turn it on, paste a **YouTube** link, or **upload** an MP4/WebM/OGG (up to 256&nbsp;MB). Uploads are stored on the MineForge host under app-data, not in git.
+- The **login page** is a public lobby: brand, info, and a shared **Lobby monitor / TV**. The sign-in form stays hidden behind **Members** (key control, top-right) or `#enter`, so random visitors are less likely to spam lockouts.
+- Admins open **Lobby TV** in the sidebar (or `/login`) to turn the monitor on, paste a **YouTube** link, or **upload** an MP4/WebM/OGG (up to 256&nbsp;MB). Uploads are stored on the MineForge host under app-data, not in git.
 - Playback autoplays muted so browsers allow it; viewers can unmute on the player controls.
 
 ## Server & console (admin)

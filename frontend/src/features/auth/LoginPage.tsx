@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 import { Link, Navigate, useNavigate } from "react-router-dom";
 
 import { APP_DISPLAY_NAME, AUTHOR_NAME, AUTHOR_URL } from "../../app/constants";
@@ -37,11 +37,28 @@ const HIGHLIGHTS = [
 export function LoginPage() {
   const { login, user, needsSetup, isLoading } = useAuth();
   const navigate = useNavigate();
+  const panelId = useId();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [gateOpen, setGateOpen] = useState(false);
   const isAdmin = user?.role === "admin";
+
+  useEffect(() => {
+    if (window.location.hash === "#enter") {
+      setGateOpen(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!gateOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setGateOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [gateOpen]);
 
   if (!isLoading && needsSetup) {
     return <Navigate to="/setup" replace />;
@@ -64,6 +81,20 @@ export function LoginPage() {
     }
   }
 
+  function openGate() {
+    setGateOpen(true);
+    if (window.location.hash !== "#enter") {
+      window.history.replaceState(null, "", "#enter");
+    }
+  }
+
+  function closeGate() {
+    setGateOpen(false);
+    if (window.location.hash === "#enter") {
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+  }
+
   return (
     <div className="relative -mx-4 -my-6 overflow-hidden px-4 py-6 md:-mx-0 md:px-0">
       <div
@@ -71,100 +102,67 @@ export function LoginPage() {
         className="pointer-events-none absolute inset-x-0 top-0 h-[28rem] bg-[radial-gradient(ellipse_at_20%_0%,color-mix(in_srgb,var(--color-primary)_28%,transparent),transparent_55%),radial-gradient(ellipse_at_90%_10%,color-mix(in_srgb,var(--color-accent)_18%,transparent),transparent_45%)]"
       />
 
-      <section className="relative mx-auto grid max-w-5xl gap-10 lg:grid-cols-[1.15fr_0.85fr] lg:items-start lg:gap-14">
-        <div className="space-y-8 animate-fade-in">
-          <div className="space-y-4">
-            <p className="font-pixel text-4xl leading-none tracking-wide text-primary mf-title-glow md:text-5xl">
-              {APP_DISPLAY_NAME}
-            </p>
-            <h1 className="max-w-xl text-2xl font-medium leading-snug text-text md:text-3xl">
-              The control panel for our Minecraft Bedrock server.
-            </h1>
-            <p className="max-w-lg text-sm leading-relaxed text-muted md:text-base">
-              Friends with an account can check who’s online, switch maps, manage packs,
-              and help keep the world safe — from a browser on phone or desktop. This is
-              a private panel, not a public game launcher.
-            </p>
-          </div>
-
-          <LobbyMonitor isAdmin={Boolean(isAdmin)} />
-        </div>
-
-        <div className="relative space-y-5 animate-slide-up lg:sticky lg:top-6 lg:justify-self-end lg:w-full lg:max-w-md">
-          {isAdmin ? (
-            <div className="space-y-4 rounded-md border border-border bg-surface/70 p-4">
-              <h2 className="font-pixel text-xl text-text">Admin lobby</h2>
-              <p className="text-sm text-muted">
-                You’re signed in. Use the TV settings on the monitor to set a YouTube
-                link or upload a video for friends on this page.
-              </p>
-              <Button className="w-full" onClick={() => navigate("/")}>
-                Open dashboard
-              </Button>
-              <p className="text-xs text-muted">
-                Tip: open <span className="text-text">/login</span> anytime to manage
-                the lobby TV.
-              </p>
-            </div>
-          ) : (
-            <>
-              <div className="space-y-2">
-                <h2 className="font-pixel text-xl text-text">Sign in</h2>
-                <p className="text-sm text-muted">
-                  Use the account you were given. There is no public registration.
-                </p>
-              </div>
-              <form className="space-y-4" onSubmit={onSubmit}>
-                <Input
-                  label="Username"
-                  name="username"
-                  autoComplete="username"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  required
-                />
-                <Input
-                  label="Password"
-                  name="password"
-                  type="password"
-                  autoComplete="current-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                />
-                {error ? (
-                  <p className="text-sm text-danger" role="alert">
-                    {error}
-                  </p>
-                ) : null}
-                <Button type="submit" className="w-full" disabled={pending}>
-                  {pending ? "Signing in…" : "Sign in"}
-                </Button>
-              </form>
-            </>
-          )}
-          <p className="text-xs text-muted">
-            Built by{" "}
-            <a
-              href={AUTHOR_URL}
-              className="underline decoration-border underline-offset-2 hover:text-text"
-              target="_blank"
-              rel="noreferrer"
-            >
-              {AUTHOR_NAME}
-            </a>
-            . Not affiliated with Mojang or Microsoft.
+      <div className="relative mx-auto flex max-w-5xl items-start justify-between gap-3">
+        <div className="min-w-0 space-y-3 animate-fade-in">
+          <p className="font-pixel text-4xl leading-none tracking-wide text-primary mf-title-glow md:text-5xl">
+            {APP_DISPLAY_NAME}
+          </p>
+          <h1 className="max-w-xl text-2xl font-medium leading-snug text-text md:text-3xl">
+            The control panel for our Minecraft Bedrock server.
+          </h1>
+          <p className="max-w-lg text-sm leading-relaxed text-muted md:text-base">
+            Catch the lobby screen, then head in if you already have an invite. This is
+            a private panel, not a public game launcher.
           </p>
         </div>
+
+        {!isAdmin ? (
+          <button
+            type="button"
+            onClick={openGate}
+            aria-expanded={gateOpen}
+            aria-controls={panelId}
+            className="group mt-1 inline-flex shrink-0 items-center gap-2 rounded-md border border-border/80 bg-surface/60 px-2.5 py-2 text-xs text-muted transition-colors hover:border-primary/50 hover:text-primary"
+            title="Members entrance"
+          >
+            <Icon
+              icon={Icons.Account}
+              size={14}
+              className="opacity-80 group-hover:opacity-100"
+            />
+            <span className="hidden font-pixel tracking-wide sm:inline">Members</span>
+          </button>
+        ) : (
+          <Button
+            variant="secondary"
+            className="shrink-0 gap-2"
+            onClick={() => navigate("/")}
+          >
+            <Icon icon={Icons.Layout} size={14} />
+            Dashboard
+          </Button>
+        )}
+      </div>
+
+      <section className="relative mx-auto mt-8 max-w-5xl space-y-8 animate-slide-up">
+        <LobbyMonitor isAdmin={Boolean(isAdmin)} />
+
+        {isAdmin ? (
+          <div className="space-y-2 border-t border-border/70 pt-4 text-sm text-muted">
+            <p>
+              You’re signed in. Use the TV settings above for the lobby monitor, or open
+              the dashboard.
+            </p>
+          </div>
+        ) : null}
       </section>
 
       <section className="relative mx-auto mt-14 max-w-5xl space-y-6 border-t border-border/70 pt-10">
         <div className="max-w-2xl space-y-2">
           <h2 className="font-pixel text-lg text-text">What you can do here</h2>
           <p className="text-sm leading-relaxed text-muted">
-            Once you sign in, the home screen shows live server status. Admins get the
-            full toolkit; everyone else can still follow worlds, backups, and the stream
-            when it’s on.
+            Once you’re in, Home shows live server status. Admins get the full toolkit;
+            everyone else can still follow worlds, backups, and the stream when it’s on.
           </p>
         </div>
         <ul className="stagger-children grid gap-6 sm:grid-cols-2">
@@ -186,20 +184,36 @@ export function LoginPage() {
         </ul>
       </section>
 
-      <section className="relative mx-auto mt-12 max-w-5xl space-y-4 border-t border-border/70 pt-10 pb-4">
+      <section className="relative mx-auto mt-12 max-w-5xl space-y-4 border-t border-border/70 pt-10 pb-16 md:pb-10">
         <h2 className="font-pixel text-lg text-text">Quick tour</h2>
         <ol className="grid gap-4 text-sm text-muted md:grid-cols-3">
           <li className="space-y-1">
             <span className="font-pixel text-xs text-primary">01</span>
-            <p className="font-medium text-text">Sign in with your invite</p>
-            <p>
-              Ask the host if you need a username. Accounts are created by an admin.
-            </p>
+            <p className="font-medium text-text">Watch the lobby TV</p>
+            <p>Trailers and event clips play here for everyone — no account needed.</p>
           </li>
           <li className="space-y-1">
             <span className="font-pixel text-xs text-primary">02</span>
-            <p className="font-medium text-text">Check Home</p>
-            <p>See if Bedrock is up, who’s online, and what world is loaded.</p>
+            <p className="font-medium text-text">Members entrance</p>
+            <p>
+              Invited? Tap the key /{" "}
+              <button
+                type="button"
+                className="underline decoration-border hover:text-text"
+                onClick={openGate}
+              >
+                Members
+              </button>{" "}
+              control (or open{" "}
+              <button
+                type="button"
+                className="underline decoration-border hover:text-text"
+                onClick={openGate}
+              >
+                #enter
+              </button>
+              ).
+            </p>
           </li>
           <li className="space-y-1">
             <span className="font-pixel text-xs text-primary">03</span>
@@ -217,7 +231,82 @@ export function LoginPage() {
             </p>
           </li>
         </ol>
+        <p className="pt-4 text-xs text-muted">
+          Built by{" "}
+          <a
+            href={AUTHOR_URL}
+            className="underline decoration-border underline-offset-2 hover:text-text"
+            target="_blank"
+            rel="noreferrer"
+          >
+            {AUTHOR_NAME}
+          </a>
+          . Not affiliated with Mojang or Microsoft.
+        </p>
       </section>
+
+      {!isAdmin && gateOpen ? (
+        <div className="fixed inset-0 z-50" role="presentation">
+          <button
+            type="button"
+            className="absolute inset-0 bg-black/50 animate-fade-in"
+            aria-label="Close sign in"
+            onClick={closeGate}
+          />
+          <div
+            id={panelId}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Members sign in"
+            className="mf-sheet absolute inset-x-0 bottom-0 max-h-[85vh] overflow-y-auto rounded-t-2xl border border-border bg-surface p-5 shadow-lg animate-slide-up md:inset-auto md:bottom-6 md:right-6 md:w-[22rem] md:rounded-md"
+          >
+            <div className="mb-4 flex items-start justify-between gap-3">
+              <div className="space-y-1">
+                <p className="inline-flex items-center gap-2 font-pixel text-sm text-primary">
+                  <Icon icon={Icons.Account} size={14} />
+                  Members
+                </p>
+                <h2 className="text-lg text-text">Sign in</h2>
+                <p className="text-xs text-muted">
+                  Invite only. Wrong guesses can temporarily lock the account — don’t
+                  share this door.
+                </p>
+              </div>
+              <Button variant="ghost" aria-label="Close" onClick={closeGate}>
+                <Icon icon={Icons.Close} size={16} />
+              </Button>
+            </div>
+            <form className="space-y-4" onSubmit={onSubmit}>
+              <Input
+                label="Username"
+                name="username"
+                autoComplete="username"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                required
+                autoFocus
+              />
+              <Input
+                label="Password"
+                name="password"
+                type="password"
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+              />
+              {error ? (
+                <p className="text-sm text-danger" role="alert">
+                  {error}
+                </p>
+              ) : null}
+              <Button type="submit" className="w-full" disabled={pending}>
+                {pending ? "Signing in…" : "Sign in"}
+              </Button>
+            </form>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
