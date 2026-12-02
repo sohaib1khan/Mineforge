@@ -40,6 +40,7 @@ import type {
   WorldOptionsUpdate,
   LobbyTvResponse,
   LobbyTvUpdate,
+  LobbyTvYoutubeAdd,
   WorldProfileResponse,
   WorldResponse,
   WorldAddonEntry,
@@ -303,6 +304,16 @@ export async function updateLobbyTv(body: LobbyTvUpdate): Promise<LobbyTvRespons
   );
 }
 
+export async function addLobbyTvYoutube(
+  body: LobbyTvYoutubeAdd,
+): Promise<LobbyTvResponse> {
+  return request<LobbyTvResponse>(
+    "/api/lobby-tv/youtube",
+    { method: "POST", body: JSON.stringify(body) },
+    { csrf: true },
+  );
+}
+
 export async function uploadLobbyTv(file: File): Promise<LobbyTvResponse> {
   const form = new FormData();
   form.append("file", file);
@@ -324,10 +335,21 @@ export async function uploadLobbyTv(file: File): Promise<LobbyTvResponse> {
   return (await response.json()) as LobbyTvResponse;
 }
 
-export async function clearLobbyTvUpload(): Promise<LobbyTvResponse> {
+export async function removeLobbyTvItem(itemId: number): Promise<LobbyTvResponse> {
   return request<LobbyTvResponse>(
-    "/api/lobby-tv/upload",
+    `/api/lobby-tv/items/${itemId}`,
     { method: "DELETE" },
+    { csrf: true },
+  );
+}
+
+export async function moveLobbyTvItem(
+  itemId: number,
+  direction: "up" | "down",
+): Promise<LobbyTvResponse> {
+  return request<LobbyTvResponse>(
+    `/api/lobby-tv/items/${itemId}/move?direction=${direction}`,
+    { method: "POST" },
     { csrf: true },
   );
 }

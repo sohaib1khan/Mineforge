@@ -5,15 +5,22 @@ from __future__ import annotations
 from pydantic import BaseModel, Field
 
 
+class LobbyTvItemResponse(BaseModel):
+    id: int
+    position: int
+    kind: str
+    label: str
+    youtube_url: str = ""
+    youtube_embed_url: str | None = None
+    media_url: str | None = None
+    media_content_type: str | None = None
+
+
 class LobbyTvResponse(BaseModel):
     enabled: bool
     title: str
-    source_type: str
-    youtube_url: str = ""
-    youtube_embed_url: str | None = None
-    has_upload: bool = False
-    media_url: str | None = None
-    media_content_type: str | None = None
+    items: list[LobbyTvItemResponse] = Field(default_factory=list)
+    item_count: int = 0
     updated_at: str | None = None
     note: str | None = None
 
@@ -21,5 +28,8 @@ class LobbyTvResponse(BaseModel):
 class LobbyTvUpdateRequest(BaseModel):
     enabled: bool
     title: str = Field(default="Lobby TV", max_length=128)
-    source_type: str = Field(default="none", max_length=16)
-    youtube_url: str = Field(default="", max_length=512)
+
+
+class LobbyTvYoutubeAddRequest(BaseModel):
+    youtube_url: str = Field(min_length=1, max_length=512)
+    label: str = Field(default="", max_length=128)

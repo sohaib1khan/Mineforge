@@ -1,7 +1,7 @@
-"""Lobby TV monitor: YouTube link or uploaded video for the login page.
+"""Lobby TV monitor: playlist of YouTube links and uploaded clips.
 
-Public viewers only need the status payload and media bytes. Admins set the
-source from the login-page config panel.
+Public viewers get the playlist payload and can stream upload media by item id.
+Admins add/remove items and toggle the monitor from the login-page panel.
 """
 
 from __future__ import annotations
@@ -14,20 +14,19 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from sqlmodel import Session
+from sqlmodel import Session, col, select
 
 from app.core.config import Settings
 from app.core.errors import AppError, NotFoundError
-from app.models.lobby_tv import LobbyTvSettings
+from app.models.lobby_tv import LobbyTvItem, LobbyTvSettings
 from app.services.audit import record_audit
 from app.services.paths import resolve_under
 
 logger = logging.getLogger(__name__)
 
-SOURCE_NONE = "none"
-SOURCE_YOUTUBE = "youtube"
-SOURCE_UPLOAD = "upload"
-ALLOWED_SOURCES = frozenset({SOURCE_NONE, SOURCE_YOUTUBE, SOURCE_UPLOAD})
+KIND_YOUTUBE = "youtube"
+KIND_UPLOAD = "upload"
+ALLOWED_KINDS = frozenset({KIND_YOUTUBE, KIND_UPLOAD})
 
 _YOUTUBE_HOSTS = frozenset(
     {
@@ -48,6 +47,7 @@ _UPLOAD_TYPES = {
     ".ogv": "video/ogg",
 }
 _DEFAULT_MAX_MB = 256
+_MAX_PLAYLIST = 20
 
 
 def _utcnow() -> datetime:
@@ -70,7 +70,7 @@ def get_or_create_settings(session: Session) -> LobbyTvSettings:
         id=1,
         enabled=False,
         title="Lobby TV",
-        source_type=SOURCE_NONE,
+        source_type="none",
         youtube_url="",
         media_filename=None,
         media_content_type=None,
@@ -126,31 +126,109 @@ def youtube_embed_url(url: str) -> str | None:
     )
 
 
-def _public_payload(row: LobbyTvSettings) -> dict[str, Any]:
+def list_items(session: Session) -> list[LobbyTvItem]:
+    """Return playlist items ordered by position then id."""
+
+    return list(
+        session.exec(
+            select(LobbyTvItem).order_by(col(LobbyTvItem.position), col(LobbyTvItem.id))
+        ).all()
+    )
+
+
+def _migrate_legacy_if_needed(session: Session, settings: Settings) -> None:
+    """One-shot: move old singleton YouTube/upload into playlist rows."""
+
+    if list_items(session):
+        return
+    row = get_or_create_settings(session)
+    position = 0
+    migrated = False
+
+    if row.youtube_url and extract_youtube_id(row.youtube_url):
+        session.add(
+            LobbyTvItem(
+                position=position,
+                kind=KIND_YOUTUBE,
+                label="YouTube",
+                youtube_url=row.youtube_url.strip(),
+                media_filename=None,
+                media_content_type=None,
+                created_at=_utcnow(),
+            )
+        )
+        position += 1
+        migrated = True
+
+    if row.media_filename:
+        old_path = media_dir(settings) / row.media_filename
+        suffix = Path(row.media_filename).suffix.lower() or ".mp4"
+        item = LobbyTvItem(
+            position=position,
+            kind=KIND_UPLOAD,
+            label="Upload",
+            youtube_url="",
+            media_filename=None,
+            media_content_type=row.media_content_type,
+            created_at=_utcnow(),
+        )
+        session.add(item)
+        session.flush()
+        dest_name = f"item-{item.id}{suffix}"
+        dest = media_dir(settings) / dest_name
+        if old_path.is_file():
+            try:
+                if old_path.resolve() != dest.resolve():
+                    shutil.copyfile(old_path, dest)
+            except OSError:
+                logger.warning("Could not copy legacy lobby TV file %s", old_path)
+        item.media_filename = dest_name
+        session.add(item)
+        migrated = True
+
+    if migrated:
+        row.updated_at = _utcnow()
+        session.add(row)
+        session.commit()
+        logger.info("Migrated legacy lobby TV source into playlist")
+
+
+def _item_payload(item: LobbyTvItem) -> dict[str, Any]:
     embed = None
     media_url = None
-    if row.enabled and row.source_type == SOURCE_YOUTUBE:
-        embed = youtube_embed_url(row.youtube_url)
-    if row.enabled and row.source_type == SOURCE_UPLOAD and row.media_filename:
-        media_url = "/api/lobby-tv/media"
+    if item.kind == KIND_YOUTUBE:
+        embed = youtube_embed_url(item.youtube_url)
+    if item.kind == KIND_UPLOAD and item.media_filename and item.id is not None:
+        media_url = f"/api/lobby-tv/media/{item.id}"
+    return {
+        "id": item.id,
+        "position": item.position,
+        "kind": item.kind,
+        "label": item.label or "",
+        "youtube_url": item.youtube_url or "",
+        "youtube_embed_url": embed,
+        "media_url": media_url,
+        "media_content_type": item.media_content_type,
+    }
+
+
+def _public_payload(session: Session, row: LobbyTvSettings) -> dict[str, Any]:
+    items = [_item_payload(item) for item in list_items(session)]
     return {
         "enabled": bool(row.enabled),
         "title": row.title or "Lobby TV",
-        "source_type": row.source_type,
-        "youtube_url": row.youtube_url or "",
-        "youtube_embed_url": embed,
-        "has_upload": bool(row.media_filename),
-        "media_url": media_url,
-        "media_content_type": row.media_content_type,
+        "items": items,
+        "item_count": len(items),
         "updated_at": row.updated_at.isoformat() if row.updated_at else None,
         "note": None,
     }
 
 
-def read_lobby_tv(session: Session) -> dict[str, Any]:
-    """Public status for the lobby monitor."""
+def read_lobby_tv(session: Session, settings: Settings) -> dict[str, Any]:
+    """Public status for the lobby monitor playlist."""
 
-    return _public_payload(get_or_create_settings(session))
+    _migrate_legacy_if_needed(session, settings)
+    return _public_payload(session, get_or_create_settings(session))
 
 
 def update_lobby_tv(
@@ -159,59 +237,105 @@ def update_lobby_tv(
     *,
     enabled: bool,
     title: str,
-    source_type: str,
-    youtube_url: str,
     user_id: int,
     ip: str | None,
 ) -> dict[str, Any]:
-    """Save lobby TV source settings (admin).
+    """Save lobby TV title/enabled (admin). Playlist items are managed separately.
 
     Raises:
-        AppError: invalid source or YouTube URL.
+        AppError: enabling with an empty playlist.
     """
 
-    source = (source_type or SOURCE_NONE).strip().lower()
-    if source not in ALLOWED_SOURCES:
-        raise AppError("source_type must be none, youtube, or upload")
+    _migrate_legacy_if_needed(session, settings)
     cleaned_title = (title or "Lobby TV").strip()[:128] or "Lobby TV"
-    cleaned_url = (youtube_url or "").strip()
-    if source == SOURCE_YOUTUBE:
-        if not extract_youtube_id(cleaned_url):
-            raise AppError("Enter a valid YouTube watch, share, or embed link")
-    if source == SOURCE_UPLOAD:
-        row = get_or_create_settings(session)
-        if not row.media_filename:
-            raise AppError("Upload a video before selecting the upload source")
-
     row = get_or_create_settings(session)
-    row.enabled = bool(enabled)
+    items = list_items(session)
+    want_enabled = bool(enabled)
+    if want_enabled and not items:
+        raise AppError("Add at least one video before turning the lobby TV on")
+    row.enabled = want_enabled
     row.title = cleaned_title
-    row.source_type = source
-    row.youtube_url = cleaned_url if source == SOURCE_YOUTUBE else row.youtube_url
-    if source == SOURCE_NONE:
-        row.enabled = False
     row.updated_at = _utcnow()
     session.add(row)
     record_audit(
         session,
         action="lobby_tv.update",
         user_id=user_id,
-        details={
-            "enabled": row.enabled,
-            "source_type": row.source_type,
-            "has_upload": bool(row.media_filename),
-        },
+        details={"enabled": row.enabled, "item_count": len(items)},
         ip=ip,
     )
     session.commit()
     session.refresh(row)
-    logger.info("Lobby TV updated source=%s enabled=%s", row.source_type, row.enabled)
-    payload = _public_payload(row)
+    logger.info("Lobby TV updated enabled=%s items=%s", row.enabled, len(items))
+    payload = _public_payload(session, row)
     payload["note"] = "Lobby TV settings saved."
     return payload
 
 
-def save_upload(
+def _next_position(session: Session) -> int:
+    items = list_items(session)
+    if not items:
+        return 0
+    return max(item.position for item in items) + 1
+
+
+def _ensure_room(session: Session) -> None:
+    if len(list_items(session)) >= _MAX_PLAYLIST:
+        raise AppError(f"Playlist is full (max {_MAX_PLAYLIST} videos)")
+
+
+def add_youtube(
+    session: Session,
+    settings: Settings,
+    *,
+    youtube_url: str,
+    label: str,
+    user_id: int,
+    ip: str | None,
+) -> dict[str, Any]:
+    """Append a YouTube link to the playlist and turn the TV on.
+
+    Raises:
+        AppError: invalid URL or playlist full.
+    """
+
+    _migrate_legacy_if_needed(session, settings)
+    cleaned_url = (youtube_url or "").strip()
+    if not extract_youtube_id(cleaned_url):
+        raise AppError("Enter a valid YouTube watch, share, or embed link")
+    _ensure_room(session)
+    cleaned_label = (label or "").strip()[:128] or "YouTube"
+
+    item = LobbyTvItem(
+        position=_next_position(session),
+        kind=KIND_YOUTUBE,
+        label=cleaned_label,
+        youtube_url=cleaned_url,
+        media_filename=None,
+        media_content_type=None,
+        created_at=_utcnow(),
+    )
+    session.add(item)
+
+    row = get_or_create_settings(session)
+    row.enabled = True
+    row.updated_at = _utcnow()
+    session.add(row)
+    record_audit(
+        session,
+        action="lobby_tv.add_youtube",
+        user_id=user_id,
+        details={"label": cleaned_label},
+        ip=ip,
+    )
+    session.commit()
+    session.refresh(row)
+    payload = _public_payload(session, row)
+    payload["note"] = "YouTube video added to the playlist."
+    return payload
+
+
+def add_upload(
     session: Session,
     settings: Settings,
     *,
@@ -220,102 +344,181 @@ def save_upload(
     user_id: int,
     ip: str | None,
 ) -> dict[str, Any]:
-    """Store an uploaded lobby video and switch the source to upload.
+    """Append an uploaded clip to the playlist and turn the TV on.
 
     Raises:
-        AppError: unsupported type or empty file.
+        AppError: unsupported type, empty file, or playlist full.
     """
 
+    _migrate_legacy_if_needed(session, settings)
     suffix = Path(original_name or upload_path.name).suffix.lower()
     content_type = _UPLOAD_TYPES.get(suffix)
     if content_type is None:
         raise AppError("Only .mp4, .webm, or .ogg video uploads are supported")
     if not upload_path.is_file() or upload_path.stat().st_size <= 0:
         raise AppError("Uploaded video is empty")
+    _ensure_room(session)
 
-    dest_name = f"current{suffix}"
+    stem = Path(original_name or "clip").stem.strip()[:80] or "Upload"
+    item = LobbyTvItem(
+        position=_next_position(session),
+        kind=KIND_UPLOAD,
+        label=stem,
+        youtube_url="",
+        media_filename=None,
+        media_content_type=content_type,
+        created_at=_utcnow(),
+    )
+    session.add(item)
+    session.flush()
+    if item.id is None:
+        raise AppError("Could not create playlist item")
+
+    dest_name = f"item-{item.id}{suffix}"
     dest = media_dir(settings) / dest_name
-    for old in media_dir(settings).glob("current.*"):
-        if old != dest:
-            try:
-                old.unlink()
-            except OSError:
-                logger.warning("Could not remove old lobby TV file %s", old)
     shutil.copyfile(upload_path, dest)
+    item.media_filename = dest_name
+    session.add(item)
 
     row = get_or_create_settings(session)
-    row.media_filename = dest_name
-    row.media_content_type = content_type
-    row.source_type = SOURCE_UPLOAD
     row.enabled = True
     row.updated_at = _utcnow()
     session.add(row)
     record_audit(
         session,
-        action="lobby_tv.upload",
+        action="lobby_tv.add_upload",
         user_id=user_id,
         details={"filename": dest_name, "content_type": content_type},
         ip=ip,
     )
     session.commit()
     session.refresh(row)
-    payload = _public_payload(row)
-    payload["note"] = "Video uploaded. Lobby TV is on."
+    payload = _public_payload(session, row)
+    payload["note"] = "Video uploaded and added to the playlist."
     return payload
 
 
-def clear_upload(
+def remove_item(
     session: Session,
     settings: Settings,
     *,
+    item_id: int,
     user_id: int,
     ip: str | None,
 ) -> dict[str, Any]:
-    """Remove the uploaded file and fall back to none/youtube."""
+    """Remove one playlist item and its file if it was an upload.
 
-    row = get_or_create_settings(session)
-    if row.media_filename:
-        path = media_dir(settings) / row.media_filename
+    Raises:
+        NotFoundError: unknown item id.
+    """
+
+    _migrate_legacy_if_needed(session, settings)
+    items = list_items(session)
+    item = next((row for row in items if row.id == item_id), None)
+    if item is None:
+        raise NotFoundError("Playlist item not found")
+
+    if item.kind == KIND_UPLOAD and item.media_filename:
+        path = media_dir(settings) / item.media_filename
         if path.is_file():
             try:
                 path.unlink()
             except OSError:
                 logger.warning("Could not delete lobby TV media %s", path)
-    row.media_filename = None
-    row.media_content_type = None
-    if row.source_type == SOURCE_UPLOAD:
-        row.source_type = SOURCE_NONE
+
+    remaining = [row for row in items if row.id != item_id]
+    session.delete(item)
+    for index, left in enumerate(remaining):
+        left.position = index
+        session.add(left)
+
+    row = get_or_create_settings(session)
+    if not remaining:
         row.enabled = False
     row.updated_at = _utcnow()
     session.add(row)
     record_audit(
         session,
-        action="lobby_tv.clear_upload",
+        action="lobby_tv.remove_item",
         user_id=user_id,
+        details={"item_id": item_id, "remaining": len(remaining)},
         ip=ip,
     )
     session.commit()
     session.refresh(row)
-    payload = _public_payload(row)
-    payload["note"] = "Uploaded lobby video removed."
+    payload = _public_payload(session, row)
+    payload["note"] = "Removed from playlist."
     return payload
 
 
-def resolve_media_file(session: Session, settings: Settings) -> tuple[Path, str]:
-    """Return the on-disk media path and content type for public streaming.
+def move_item(
+    session: Session,
+    settings: Settings,
+    *,
+    item_id: int,
+    direction: str,
+    user_id: int,
+    ip: str | None,
+) -> dict[str, Any]:
+    """Swap an item one step up or down in the playlist.
 
     Raises:
-        NotFoundError: no uploaded file is configured or the file is missing.
-        AppError: lobby TV is not set to play an upload.
+        NotFoundError: unknown item.
+        AppError: bad direction or already at edge.
     """
 
+    _migrate_legacy_if_needed(session, settings)
+    direction_clean = (direction or "").strip().lower()
+    if direction_clean not in {"up", "down"}:
+        raise AppError("direction must be up or down")
+
+    items = list_items(session)
+    index = next((i for i, item in enumerate(items) if item.id == item_id), None)
+    if index is None:
+        raise NotFoundError("Playlist item not found")
+    swap_with = index - 1 if direction_clean == "up" else index + 1
+    if swap_with < 0 or swap_with >= len(items):
+        raise AppError("Item is already at the edge of the playlist")
+
+    a, b = items[index], items[swap_with]
+    a.position, b.position = b.position, a.position
+    session.add(a)
+    session.add(b)
+
     row = get_or_create_settings(session)
-    if not row.enabled or row.source_type != SOURCE_UPLOAD or not row.media_filename:
+    row.updated_at = _utcnow()
+    session.add(row)
+    record_audit(
+        session,
+        action="lobby_tv.move_item",
+        user_id=user_id,
+        details={"item_id": item_id, "direction": direction_clean},
+        ip=ip,
+    )
+    session.commit()
+    session.refresh(row)
+    payload = _public_payload(session, row)
+    payload["note"] = "Playlist order updated."
+    return payload
+
+
+def resolve_media_file(
+    session: Session, settings: Settings, item_id: int
+) -> tuple[Path, str]:
+    """Return the on-disk media path and content type for a playlist upload.
+
+    Raises:
+        NotFoundError: item missing, not an upload, or file gone.
+    """
+
+    _migrate_legacy_if_needed(session, settings)
+    item = session.get(LobbyTvItem, item_id)
+    if item is None or item.kind != KIND_UPLOAD or not item.media_filename:
         raise NotFoundError("No lobby TV video is available")
-    path = resolve_under(settings.app_data_dir, "lobby-tv", row.media_filename)
+    path = resolve_under(settings.app_data_dir, "lobby-tv", item.media_filename)
     if not path.is_file():
         raise NotFoundError("Lobby TV video file is missing")
-    content_type = row.media_content_type or "application/octet-stream"
+    content_type = item.media_content_type or "application/octet-stream"
     return path, content_type
 
 

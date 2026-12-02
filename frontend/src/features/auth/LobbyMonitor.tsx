@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Icon, Icons } from "../../components/icons";
@@ -6,12 +6,14 @@ import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
 import {
   ApiError,
-  clearLobbyTvUpload,
+  addLobbyTvYoutube,
   fetchLobbyTv,
+  moveLobbyTvItem,
+  removeLobbyTvItem,
   updateLobbyTv,
   uploadLobbyTv,
 } from "../../lib/api";
-import type { LobbyTvResponse, LobbyTvUpdate } from "../../lib/types";
+import type { LobbyTvItem, LobbyTvResponse, LobbyTvUpdate } from "../../lib/types";
 
 type Props = {
   isAdmin: boolean;
@@ -23,8 +25,9 @@ export function LobbyMonitor({ isAdmin }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [title, setTitle] = useState("Lobby TV");
   const [enabled, setEnabled] = useState(false);
-  const [sourceType, setSourceType] = useState<"none" | "youtube" | "upload">("none");
   const [youtubeUrl, setYoutubeUrl] = useState("");
+  const [youtubeLabel, setYoutubeLabel] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
 
   const query = useQuery({
     queryKey: ["lobby-tv"],
@@ -32,16 +35,21 @@ export function LobbyMonitor({ isAdmin }: Props) {
       const data = await fetchLobbyTv();
       setTitle(data.title);
       setEnabled(data.enabled);
-      setSourceType(
-        data.source_type === "youtube" || data.source_type === "upload"
-          ? data.source_type
-          : "none",
-      );
-      setYoutubeUrl(data.youtube_url);
       return data;
     },
     refetchInterval: 20_000,
   });
+
+  const items = query.data?.items ?? [];
+  const itemCount = items.length;
+
+  useEffect(() => {
+    if (itemCount === 0) {
+      setActiveIndex(0);
+      return;
+    }
+    setActiveIndex((current) => Math.min(current, itemCount - 1));
+  }, [itemCount]);
 
   const saveMutation = useMutation({
     mutationFn: (body: LobbyTvUpdate) => updateLobbyTv(body),
@@ -55,43 +63,87 @@ export function LobbyMonitor({ isAdmin }: Props) {
     },
   });
 
+  const youtubeMutation = useMutation({
+    mutationFn: () =>
+      addLobbyTvYoutube({
+        youtube_url: youtubeUrl,
+        label: youtubeLabel.trim() || undefined,
+      }),
+    onSuccess: async (saved) => {
+      setMessage(saved.note ?? "YouTube video added.");
+      setError(null);
+      setYoutubeUrl("");
+      setYoutubeLabel("");
+      setEnabled(true);
+      await queryClient.invalidateQueries({ queryKey: ["lobby-tv"] });
+      setActiveIndex(Math.max(0, (saved.item_count ?? 1) - 1));
+    },
+    onError: (err: unknown) => {
+      setError(err instanceof ApiError ? err.message : "Could not add YouTube link");
+    },
+  });
+
   const uploadMutation = useMutation({
     mutationFn: (file: File) => uploadLobbyTv(file),
     onSuccess: async (saved) => {
       setMessage(saved.note ?? "Video uploaded.");
       setError(null);
-      setSourceType("upload");
       setEnabled(true);
       await queryClient.invalidateQueries({ queryKey: ["lobby-tv"] });
+      setActiveIndex(Math.max(0, (saved.item_count ?? 1) - 1));
     },
     onError: (err: unknown) => {
       setError(err instanceof ApiError ? err.message : "Upload failed");
     },
   });
 
-  const clearMutation = useMutation({
-    mutationFn: clearLobbyTvUpload,
+  const removeMutation = useMutation({
+    mutationFn: (itemId: number) => removeLobbyTvItem(itemId),
     onSuccess: async (saved) => {
-      setMessage(saved.note ?? "Upload removed.");
+      setMessage(saved.note ?? "Removed from playlist.");
       setError(null);
       await queryClient.invalidateQueries({ queryKey: ["lobby-tv"] });
     },
     onError: (err: unknown) => {
-      setError(err instanceof ApiError ? err.message : "Clear failed");
+      setError(err instanceof ApiError ? err.message : "Remove failed");
+    },
+  });
+
+  const moveMutation = useMutation({
+    mutationFn: ({ itemId, direction }: { itemId: number; direction: "up" | "down" }) =>
+      moveLobbyTvItem(itemId, direction),
+    onSuccess: async (saved) => {
+      setMessage(saved.note ?? "Playlist order updated.");
+      setError(null);
+      await queryClient.invalidateQueries({ queryKey: ["lobby-tv"] });
+    },
+    onError: (err: unknown) => {
+      setError(err instanceof ApiError ? err.message : "Reorder failed");
     },
   });
 
   function onSave(event: FormEvent) {
     event.preventDefault();
-    saveMutation.mutate({
-      enabled,
-      title,
-      source_type: sourceType,
-      youtube_url: youtubeUrl,
-    });
+    saveMutation.mutate({ enabled, title });
+  }
+
+  function onAddYoutube(event: FormEvent) {
+    event.preventDefault();
+    youtubeMutation.mutate();
+  }
+
+  function goNext() {
+    if (itemCount === 0) return;
+    setActiveIndex((current) => (current + 1) % itemCount);
+  }
+
+  function goPrev() {
+    if (itemCount === 0) return;
+    setActiveIndex((current) => (current - 1 + itemCount) % itemCount);
   }
 
   const data = query.data;
+  const activeItem = itemCount > 0 ? items[activeIndex] : undefined;
 
   return (
     <section className="space-y-4">
@@ -102,99 +154,108 @@ export function LobbyMonitor({ isAdmin }: Props) {
         </p>
         <h2 className="text-lg text-text">{data?.title || "Lobby TV"}</h2>
         <p className="text-sm text-muted">
-          A shared screen for trailers, event videos, or a YouTube live link while
+          A blocky shared screen for trailers, event clips, and YouTube links while
           friends sign in.
         </p>
       </div>
 
-      <MonitorFrame data={data} loading={query.isLoading} />
+      <MonitorFrame
+        data={data}
+        loading={query.isLoading}
+        activeItem={activeItem}
+        activeIndex={activeIndex}
+        onPrev={goPrev}
+        onNext={goNext}
+        onEnded={goNext}
+      />
 
       {isAdmin ? (
-        <form className="space-y-4 border-t border-border/70 pt-4" onSubmit={onSave}>
+        <div className="space-y-5 border-t border-border/70 pt-4">
           <div className="space-y-1">
             <h3 className="font-pixel text-sm text-text">Admin TV settings</h3>
             <p className="text-xs text-muted">
-              Sign in as admin on this page to change what the monitor plays. Friends
-              only see the screen — there is no public upload.
+              Build a short playlist of YouTube links and uploads. Friends only see the
+              screen.
             </p>
           </div>
 
-          <Input
-            label="Screen title"
-            name="lobby_tv_title"
-            value={title}
-            onChange={(event) => setTitle(event.target.value)}
-            maxLength={128}
-          />
-
-          <label className="flex items-center justify-between gap-3 text-sm">
-            <span className="text-text">Show on login page</span>
-            <input
-              type="checkbox"
-              className="h-5 w-5"
-              checked={enabled}
-              onChange={(event) => setEnabled(event.target.checked)}
+          <form className="space-y-3" onSubmit={onSave}>
+            <Input
+              label="Screen title"
+              name="lobby_tv_title"
+              value={title}
+              onChange={(event) => setTitle(event.target.value)}
+              maxLength={128}
             />
-          </label>
+            <label className="flex items-center justify-between gap-3 text-sm">
+              <span className="text-text">Show on login page</span>
+              <input
+                type="checkbox"
+                className="h-5 w-5"
+                checked={enabled}
+                onChange={(event) => setEnabled(event.target.checked)}
+              />
+            </label>
+            <Button type="submit" disabled={saveMutation.isPending}>
+              {saveMutation.isPending ? "Saving…" : "Save TV settings"}
+            </Button>
+          </form>
 
-          <fieldset className="space-y-2">
-            <legend className="text-sm text-muted">Source</legend>
-            {(
-              [
-                { id: "none", label: "Off / none" },
-                { id: "youtube", label: "YouTube link" },
-                { id: "upload", label: "Uploaded video" },
-              ] as const
-            ).map((option) => (
-              <label key={option.id} className="flex items-center gap-2 text-sm">
-                <input
-                  type="radio"
-                  name="lobby_tv_source"
-                  checked={sourceType === option.id}
-                  onChange={() => setSourceType(option.id)}
-                />
-                <span>{option.label}</span>
-              </label>
-            ))}
-          </fieldset>
-
-          {sourceType === "youtube" ? (
+          <form className="space-y-3" onSubmit={onAddYoutube}>
+            <p className="font-pixel text-[11px] tracking-wide text-muted">
+              Add YouTube
+            </p>
             <Input
               label="YouTube URL"
               name="lobby_tv_youtube"
               placeholder="https://www.youtube.com/watch?v=…"
               value={youtubeUrl}
               onChange={(event) => setYoutubeUrl(event.target.value)}
+              required
             />
-          ) : null}
+            <Input
+              label="Label (optional)"
+              name="lobby_tv_youtube_label"
+              placeholder="Trailer"
+              value={youtubeLabel}
+              onChange={(event) => setYoutubeLabel(event.target.value)}
+              maxLength={128}
+            />
+            <Button type="submit" disabled={youtubeMutation.isPending || !youtubeUrl}>
+              {youtubeMutation.isPending ? "Adding…" : "Add YouTube to playlist"}
+            </Button>
+          </form>
 
-          {sourceType === "upload" ? (
-            <div className="space-y-2">
-              <input
-                type="file"
-                accept="video/mp4,video/webm,video/ogg,.mp4,.webm,.ogg,.ogv"
-                className="block w-full text-sm text-muted file:mr-3 file:rounded-md file:border-0 file:bg-primary file:px-3 file:py-2 file:text-sm file:text-bg"
-                onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  if (file) uploadMutation.mutate(file);
-                }}
-              />
-              <p className="text-xs text-muted">
-                MP4, WebM, or OGG up to 256&nbsp;MB. Upload replaces the current file
-                and turns the monitor on.
-              </p>
-              {data?.has_upload ? (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  disabled={clearMutation.isPending}
-                  onClick={() => clearMutation.mutate()}
-                >
-                  Remove uploaded video
-                </Button>
-              ) : null}
-            </div>
-          ) : null}
+          <div className="space-y-2">
+            <p className="font-pixel text-[11px] tracking-wide text-muted">
+              Add upload
+            </p>
+            <input
+              type="file"
+              accept="video/mp4,video/webm,video/ogg,.mp4,.webm,.ogg,.ogv"
+              className="block w-full text-sm text-muted file:mr-3 file:rounded-md file:border-0 file:bg-primary file:px-3 file:py-2 file:text-sm file:text-bg"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (file) uploadMutation.mutate(file);
+                event.target.value = "";
+              }}
+            />
+            <p className="text-xs text-muted">
+              MP4, WebM, or OGG up to 256&nbsp;MB. Each upload is added to the playlist.
+            </p>
+          </div>
+
+          <PlaylistEditor
+            items={items}
+            busy={
+              removeMutation.isPending ||
+              moveMutation.isPending ||
+              uploadMutation.isPending
+            }
+            onPlay={(index) => setActiveIndex(index)}
+            onRemove={(id) => removeMutation.mutate(id)}
+            onMove={(id, direction) => moveMutation.mutate({ itemId: id, direction })}
+          />
 
           {error ? (
             <p className="text-sm text-danger" role="alert">
@@ -202,92 +263,220 @@ export function LobbyMonitor({ isAdmin }: Props) {
             </p>
           ) : null}
           {message ? <p className="text-sm text-primary">{message}</p> : null}
-
-          <Button
-            type="submit"
-            disabled={saveMutation.isPending || uploadMutation.isPending}
-          >
-            {saveMutation.isPending ? "Saving…" : "Save TV settings"}
-          </Button>
-        </form>
+        </div>
       ) : null}
     </section>
+  );
+}
+
+function PlaylistEditor({
+  items,
+  busy,
+  onPlay,
+  onRemove,
+  onMove,
+}: {
+  items: LobbyTvItem[];
+  busy: boolean;
+  onPlay: (index: number) => void;
+  onRemove: (id: number) => void;
+  onMove: (id: number, direction: "up" | "down") => void;
+}) {
+  if (items.length === 0) {
+    return (
+      <p className="text-sm text-muted">
+        Playlist is empty. Add a YouTube link or upload above.
+      </p>
+    );
+  }
+
+  return (
+    <div className="space-y-2">
+      <p className="font-pixel text-[11px] tracking-wide text-muted">
+        Playlist ({items.length})
+      </p>
+      <ul className="space-y-2">
+        {items.map((item, index) => (
+          <li
+            key={item.id}
+            className="flex items-center gap-2 border border-border/80 bg-surface/60 px-2 py-2"
+          >
+            <button
+              type="button"
+              className="min-w-0 flex-1 text-left"
+              onClick={() => onPlay(index)}
+            >
+              <span className="block truncate text-sm text-text">
+                {item.label || (item.kind === "youtube" ? "YouTube" : "Upload")}
+              </span>
+              <span className="block text-[11px] uppercase tracking-wide text-muted">
+                {item.kind}
+              </span>
+            </button>
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                className="border border-border px-1.5 py-1 text-muted disabled:opacity-40"
+                disabled={busy || index === 0}
+                aria-label="Move up"
+                onClick={() => onMove(item.id, "up")}
+              >
+                <Icon icon={Icons.ChevronUp} size={14} />
+              </button>
+              <button
+                type="button"
+                className="border border-border px-1.5 py-1 text-muted disabled:opacity-40"
+                disabled={busy || index === items.length - 1}
+                aria-label="Move down"
+                onClick={() => onMove(item.id, "down")}
+              >
+                <Icon icon={Icons.ChevronDown} size={14} />
+              </button>
+              <button
+                type="button"
+                className="border border-border px-1.5 py-1 text-danger disabled:opacity-40"
+                disabled={busy}
+                aria-label="Remove"
+                onClick={() => onRemove(item.id)}
+              >
+                <Icon icon={Icons.Close} size={14} />
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
 function MonitorFrame({
   data,
   loading,
+  activeItem,
+  activeIndex,
+  onPrev,
+  onNext,
+  onEnded,
 }: {
   data: LobbyTvResponse | undefined;
   loading: boolean;
+  activeItem: LobbyTvItem | undefined;
+  activeIndex: number;
+  onPrev: () => void;
+  onNext: () => void;
+  onEnded: () => void;
 }) {
+  const itemCount = data?.items.length ?? 0;
   const playing =
     Boolean(data?.enabled) &&
-    ((data?.source_type === "youtube" && data.youtube_embed_url) ||
-      (data?.source_type === "upload" && data.media_url));
+    Boolean(
+      activeItem &&
+      ((activeItem.kind === "youtube" && activeItem.youtube_embed_url) ||
+        (activeItem.kind === "upload" && activeItem.media_url)),
+    );
 
   return (
-    <div className="overflow-hidden rounded-md border border-border bg-bg/80 shadow-[var(--shadow-soft)]">
-      <div className="flex items-center justify-between gap-2 border-b border-border/70 px-3 py-2">
-        <span className="font-pixel text-[11px] tracking-wide text-muted">TV</span>
-        <span
-          className={`inline-flex items-center gap-1.5 text-[11px] ${
-            playing ? "text-primary" : "text-muted"
-          }`}
-        >
+    <div className="mf-lobby-tv">
+      <div className="mf-lobby-tv__bezel">
+        <div className="mf-lobby-tv__topbar">
+          <span className="font-pixel text-[11px] tracking-wide text-[#d7c6a0]">
+            {data?.title || "Lobby TV"}
+          </span>
           <span
-            className={`h-2 w-2 rounded-full ${
-              playing ? "bg-primary mf-status-pulse" : "bg-border"
+            className={`inline-flex items-center gap-1.5 font-pixel text-[10px] tracking-wide ${
+              playing ? "text-[#7dff8a]" : "text-[#8a7a62]"
             }`}
-          />
-          {playing ? "Live" : "Standby"}
-        </span>
-      </div>
-      <div className="relative aspect-video bg-black/80">
-        {loading ? (
-          <p className="absolute inset-0 flex items-center justify-center text-sm text-muted">
-            Loading monitor…
-          </p>
-        ) : null}
-        {!loading &&
-        data?.enabled &&
-        data.source_type === "youtube" &&
-        data.youtube_embed_url ? (
-          <iframe
-            title={data.title || "Lobby TV"}
-            src={data.youtube_embed_url}
-            className="absolute inset-0 h-full w-full border-0"
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-            allowFullScreen
-            referrerPolicy="strict-origin-when-cross-origin"
-          />
-        ) : null}
-        {!loading &&
-        data?.enabled &&
-        data.source_type === "upload" &&
-        data.media_url ? (
-          <video
-            key={data.updated_at ?? data.media_url}
-            className="absolute inset-0 h-full w-full object-contain"
-            src={data.media_url}
-            controls
-            autoPlay
-            muted
-            loop
-            playsInline
-          />
-        ) : null}
-        {!loading && !playing ? (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-6 text-center">
-            <Icon icon={Icons.Monitor} size={28} className="text-muted" />
-            <p className="text-sm text-muted">
-              Nothing on the monitor yet. An admin can add a YouTube link or upload a
-              video here after signing in.
+          >
+            <span
+              className={`h-2 w-2 ${
+                playing ? "bg-[#7dff8a] mf-status-pulse" : "bg-[#5a4d3a]"
+              }`}
+            />
+            {playing ? "ON AIR" : "STANDBY"}
+          </span>
+        </div>
+
+        <div className="mf-lobby-tv__screen">
+          {loading ? (
+            <p className="absolute inset-0 flex items-center justify-center text-sm text-[#9a8b72]">
+              Loading monitor…
             </p>
-          </div>
-        ) : null}
+          ) : null}
+
+          {!loading &&
+          data?.enabled &&
+          activeItem?.kind === "youtube" &&
+          activeItem.youtube_embed_url ? (
+            <iframe
+              key={`yt-${activeItem.id}`}
+              title={activeItem.label || data.title || "Lobby TV"}
+              src={activeItem.youtube_embed_url}
+              className="absolute inset-0 h-full w-full border-0"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+              allowFullScreen
+              referrerPolicy="strict-origin-when-cross-origin"
+            />
+          ) : null}
+
+          {!loading &&
+          data?.enabled &&
+          activeItem?.kind === "upload" &&
+          activeItem.media_url ? (
+            <video
+              key={`up-${activeItem.id}-${data.updated_at ?? ""}`}
+              className="absolute inset-0 h-full w-full object-contain"
+              src={activeItem.media_url}
+              controls
+              autoPlay
+              muted
+              playsInline
+              onEnded={onEnded}
+            />
+          ) : null}
+
+          {!loading && !playing ? (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-6 text-center">
+              <div className="mf-lobby-tv__static" aria-hidden />
+              <Icon
+                icon={Icons.Monitor}
+                size={28}
+                className="relative text-[#9a8b72]"
+              />
+              <p className="relative text-sm text-[#cbb892]">
+                Nothing queued yet. An admin can add YouTube links or uploads after
+                signing in.
+              </p>
+            </div>
+          ) : null}
+        </div>
+
+        <div className="mf-lobby-tv__controls">
+          <button
+            type="button"
+            className="mf-lobby-tv__btn"
+            onClick={onPrev}
+            disabled={itemCount < 2}
+            aria-label="Previous video"
+          >
+            <Icon icon={Icons.ChevronLeft} size={16} />
+            Prev
+          </button>
+          <span className="font-pixel text-[10px] tracking-wide text-[#cbb892]">
+            {itemCount > 0 ? `${activeIndex + 1} / ${itemCount}` : "0 / 0"}
+          </span>
+          <button
+            type="button"
+            className="mf-lobby-tv__btn"
+            onClick={onNext}
+            disabled={itemCount < 2}
+            aria-label="Next video"
+          >
+            Next
+            <Icon icon={Icons.Chevron} size={16} />
+          </button>
+        </div>
       </div>
+      <div className="mf-lobby-tv__stand" aria-hidden />
     </div>
   );
 }

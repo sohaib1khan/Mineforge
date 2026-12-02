@@ -1,26 +1,32 @@
-"""Public lobby TV status/media and admin configuration."""
+"""Public lobby TV status/media and admin playlist configuration."""
 
 from __future__ import annotations
 
 import tempfile
 from pathlib import Path
 
-from fastapi import APIRouter, File, Request, UploadFile
+from fastapi import APIRouter, File, Query, Request, UploadFile
 from fastapi.responses import FileResponse
 
 from app.api.deps import AdminCsrfDep, SessionDep, SettingsDep, get_client_ip
 from app.core.errors import AppError
-from app.schemas.lobby_tv import LobbyTvResponse, LobbyTvUpdateRequest
+from app.schemas.lobby_tv import (
+    LobbyTvResponse,
+    LobbyTvUpdateRequest,
+    LobbyTvYoutubeAddRequest,
+)
 from app.services import lobby_tv as lobby_tv_service
 
 router = APIRouter(prefix="/api/lobby-tv", tags=["lobby-tv"])
 
 
 @router.get("", response_model=LobbyTvResponse)
-def get_lobby_tv(session: SessionDep) -> LobbyTvResponse:
-    """Public lobby monitor settings (no login required)."""
+def get_lobby_tv(session: SessionDep, settings: SettingsDep) -> LobbyTvResponse:
+    """Public lobby monitor playlist (no login required)."""
 
-    return LobbyTvResponse.model_validate(lobby_tv_service.read_lobby_tv(session))
+    return LobbyTvResponse.model_validate(
+        lobby_tv_service.read_lobby_tv(session, settings)
+    )
 
 
 @router.put("", response_model=LobbyTvResponse)
@@ -31,15 +37,34 @@ def put_lobby_tv(
     settings: SettingsDep,
     admin: AdminCsrfDep,
 ) -> LobbyTvResponse:
-    """Update lobby TV source (admin)."""
+    """Update lobby TV title / enabled (admin)."""
 
     result = lobby_tv_service.update_lobby_tv(
         session,
         settings,
         enabled=body.enabled,
         title=body.title,
-        source_type=body.source_type,
+        user_id=admin.user.id,
+        ip=get_client_ip(request),
+    )
+    return LobbyTvResponse.model_validate(result)
+
+
+@router.post("/youtube", response_model=LobbyTvResponse)
+def add_lobby_tv_youtube(
+    body: LobbyTvYoutubeAddRequest,
+    request: Request,
+    session: SessionDep,
+    settings: SettingsDep,
+    admin: AdminCsrfDep,
+) -> LobbyTvResponse:
+    """Append a YouTube link to the playlist (admin)."""
+
+    result = lobby_tv_service.add_youtube(
+        session,
+        settings,
         youtube_url=body.youtube_url,
+        label=body.label,
         user_id=admin.user.id,
         ip=get_client_ip(request),
     )
@@ -54,7 +79,7 @@ async def upload_lobby_tv(
     admin: AdminCsrfDep,
     file: UploadFile = File(...),
 ) -> LobbyTvResponse:
-    """Upload a video file for the lobby monitor (admin)."""
+    """Upload a video and append it to the playlist (admin)."""
 
     suffix = Path(file.filename or "video.mp4").suffix.lower() or ".mp4"
     max_bytes = lobby_tv_service.upload_max_bytes(settings)
@@ -77,7 +102,7 @@ async def upload_lobby_tv(
                 raise AppError(f"Upload exceeds {limit_mb} MB limit")
             tmp.write(chunk)
     try:
-        result = lobby_tv_service.save_upload(
+        result = lobby_tv_service.add_upload(
             session,
             settings,
             upload_path=tmp_path,
@@ -90,29 +115,55 @@ async def upload_lobby_tv(
     return LobbyTvResponse.model_validate(result)
 
 
-@router.delete("/upload", response_model=LobbyTvResponse)
-def delete_lobby_tv_upload(
+@router.delete("/items/{item_id}", response_model=LobbyTvResponse)
+def delete_lobby_tv_item(
+    item_id: int,
     request: Request,
     session: SessionDep,
     settings: SettingsDep,
     admin: AdminCsrfDep,
 ) -> LobbyTvResponse:
-    """Remove the uploaded lobby video (admin)."""
+    """Remove one playlist item (admin)."""
 
-    result = lobby_tv_service.clear_upload(
+    result = lobby_tv_service.remove_item(
         session,
         settings,
+        item_id=item_id,
         user_id=admin.user.id,
         ip=get_client_ip(request),
     )
     return LobbyTvResponse.model_validate(result)
 
 
-@router.get("/media")
-def get_lobby_tv_media(session: SessionDep, settings: SettingsDep) -> FileResponse:
-    """Stream the uploaded lobby video for the public monitor."""
+@router.post("/items/{item_id}/move", response_model=LobbyTvResponse)
+def move_lobby_tv_item(
+    item_id: int,
+    request: Request,
+    session: SessionDep,
+    settings: SettingsDep,
+    admin: AdminCsrfDep,
+    direction: str = Query(..., pattern="^(up|down)$"),
+) -> LobbyTvResponse:
+    """Move a playlist item up or down (admin)."""
 
-    path, content_type = lobby_tv_service.resolve_media_file(session, settings)
+    result = lobby_tv_service.move_item(
+        session,
+        settings,
+        item_id=item_id,
+        direction=direction,
+        user_id=admin.user.id,
+        ip=get_client_ip(request),
+    )
+    return LobbyTvResponse.model_validate(result)
+
+
+@router.get("/media/{item_id}")
+def get_lobby_tv_media(
+    item_id: int, session: SessionDep, settings: SettingsDep
+) -> FileResponse:
+    """Stream one uploaded playlist clip for the public monitor."""
+
+    path, content_type = lobby_tv_service.resolve_media_file(session, settings, item_id)
     return FileResponse(
         path,
         media_type=content_type,

@@ -114,15 +114,22 @@ export type WorldOptionsUpdate = {
   experiments: Record<string, boolean>;
 };
 
+export type LobbyTvItem = {
+  id: number;
+  position: number;
+  kind: "youtube" | "upload" | string;
+  label: string;
+  youtube_url: string;
+  youtube_embed_url?: string | null;
+  media_url?: string | null;
+  media_content_type?: string | null;
+};
+
 export type LobbyTvResponse = {
   enabled: boolean;
   title: string;
-  source_type: string;
-  youtube_url: string;
-  youtube_embed_url?: string | null;
-  has_upload: boolean;
-  media_url?: string | null;
-  media_content_type?: string | null;
+  items: LobbyTvItem[];
+  item_count: number;
   updated_at?: string | null;
   note?: string | null;
 };
@@ -130,8 +137,11 @@ export type LobbyTvResponse = {
 export type LobbyTvUpdate = {
   enabled: boolean;
   title: string;
-  source_type: "none" | "youtube" | "upload";
+};
+
+export type LobbyTvYoutubeAdd = {
   youtube_url: string;
+  label?: string;
 };
 
 export type ConsoleLinesResponse = {

@@ -4,7 +4,7 @@ from app.models.addon import Addon, AddonKind, WorldAddon
 from app.models.addon_backup import AddonLibraryBackup
 from app.models.audit import AuditLog
 from app.models.backup import Backup, BackupKind
-from app.models.lobby_tv import LobbyTvSettings
+from app.models.lobby_tv import LobbyTvItem, LobbyTvSettings
 from app.models.metric_sample import MetricSample
 from app.models.operation import Operation, OperationStatus, OperationType
 from app.models.player_session import PlayerSession
@@ -22,6 +22,7 @@ __all__ = [
     "AuthSession",
     "Backup",
     "BackupKind",
+    "LobbyTvItem",
     "LobbyTvSettings",
     "MetricSample",
     "Operation",
