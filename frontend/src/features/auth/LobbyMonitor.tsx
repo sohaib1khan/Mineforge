@@ -206,8 +206,7 @@ export function LobbyMonitor({ isAdmin }: Props) {
         </p>
         <h2 className="text-lg text-text">{data?.title || "Lobby TV"}</h2>
         <p className="text-sm text-muted">
-          A blocky shared screen for trailers, event clips, and YouTube links while
-          friends sign in.
+          Shared playlist for trailers, event clips, and YouTube videos.
         </p>
       </div>
 
