@@ -87,6 +87,12 @@ Creating or importing only **adds** a folder. Existing worlds stay put until you
 - Watch live progress in the operation drawer.
 - While a job is queued or running, a **Job queue** sits at the top of every page. Admins can **Stop** a stuck switch, backup, reset, or add-on job there. That marks it failed and unlocks the queue. If Bedrock stays stopped afterward, start it from **Server**.
 
+## Lobby TV (login page)
+
+- The **login page** has a shared **Lobby monitor / TV**. Friends see whatever the admin put on it while they sign in.
+- Admins open **Lobby TV** in the sidebar (or `/login`) to turn it on, paste a **YouTube** link, or **upload** an MP4/WebM/OGG (up to 256&nbsp;MB). Uploads are stored on the MineForge host under app-data, not in git.
+- Playback autoplays muted so browsers allow it; viewers can unmute on the player controls.
+
 ## Server & console (admin)
 
 - Start/stop/restart the Bedrock container, edit safe `server.properties` keys, manage allowlist/ops.

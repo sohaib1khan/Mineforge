@@ -38,6 +38,8 @@ import type {
   VersionInfoResponse,
   WorldOptionsResponse,
   WorldOptionsUpdate,
+  LobbyTvResponse,
+  LobbyTvUpdate,
   WorldProfileResponse,
   WorldResponse,
   WorldAddonEntry,
@@ -285,6 +287,47 @@ export async function updateWorldOptions(
   return request<WorldOptionsResponse>(
     "/api/server/world-options",
     { method: "PUT", body: JSON.stringify(body) },
+    { csrf: true },
+  );
+}
+
+export async function fetchLobbyTv(): Promise<LobbyTvResponse> {
+  return request<LobbyTvResponse>("/api/lobby-tv");
+}
+
+export async function updateLobbyTv(body: LobbyTvUpdate): Promise<LobbyTvResponse> {
+  return request<LobbyTvResponse>(
+    "/api/lobby-tv",
+    { method: "PUT", body: JSON.stringify(body) },
+    { csrf: true },
+  );
+}
+
+export async function uploadLobbyTv(file: File): Promise<LobbyTvResponse> {
+  const form = new FormData();
+  form.append("file", file);
+  const headers = new Headers();
+  const token = getCsrfToken();
+  if (!token) {
+    throw new ApiError(403, "CSRF token missing");
+  }
+  headers.set("X-CSRF-Token", token);
+  const response = await fetch("/api/lobby-tv/upload", {
+    method: "POST",
+    headers,
+    body: form,
+    credentials: "include",
+  });
+  if (!response.ok) {
+    throw await parseError(response);
+  }
+  return (await response.json()) as LobbyTvResponse;
+}
+
+export async function clearLobbyTvUpload(): Promise<LobbyTvResponse> {
+  return request<LobbyTvResponse>(
+    "/api/lobby-tv/upload",
+    { method: "DELETE" },
     { csrf: true },
   );
 }

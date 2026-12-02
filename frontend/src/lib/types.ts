@@ -114,6 +114,26 @@ export type WorldOptionsUpdate = {
   experiments: Record<string, boolean>;
 };
 
+export type LobbyTvResponse = {
+  enabled: boolean;
+  title: string;
+  source_type: string;
+  youtube_url: string;
+  youtube_embed_url?: string | null;
+  has_upload: boolean;
+  media_url?: string | null;
+  media_content_type?: string | null;
+  updated_at?: string | null;
+  note?: string | null;
+};
+
+export type LobbyTvUpdate = {
+  enabled: boolean;
+  title: string;
+  source_type: "none" | "youtube" | "upload";
+  youtube_url: string;
+};
+
 export type ConsoleLinesResponse = {
   lines: Array<{ ts: string; stream: string; text: string }>;
 };

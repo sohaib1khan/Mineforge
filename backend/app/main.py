@@ -23,6 +23,7 @@ from app.api.routes import (
     console,
     health,
     help,
+    lobby_tv,
     metrics,
     operations,
     server,
@@ -57,6 +58,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     settings.app_data_dir.mkdir(parents=True, exist_ok=True)
     (settings.app_data_dir / "backups").mkdir(parents=True, exist_ok=True)
     (settings.app_data_dir / "packs").mkdir(parents=True, exist_ok=True)
+    (settings.app_data_dir / "lobby-tv").mkdir(parents=True, exist_ok=True)
     init_db()
     with Session(get_engine()) as session:
         ensure_setup_code(session, settings)
@@ -96,6 +98,7 @@ def create_app() -> FastAPI:
     app.include_router(metrics.router)
     app.include_router(help.router)
     app.include_router(stream.router)
+    app.include_router(lobby_tv.router)
 
     static_dir = settings.static_dir
     if static_dir:

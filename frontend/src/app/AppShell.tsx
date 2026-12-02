@@ -32,6 +32,7 @@ const NAV: NavItem[] = [
   { to: "/server", label: "Server", icon: Icons.Server, adminOnly: true },
   { to: "/console", label: "Console", icon: Icons.Console, adminOnly: true },
   { to: "/users", label: "Users", icon: Icons.Users, adminOnly: true },
+  { to: "/login", label: "Lobby TV", icon: Icons.Monitor, adminOnly: true },
   { to: "/account", label: "Account", icon: Icons.Account },
 ];
 

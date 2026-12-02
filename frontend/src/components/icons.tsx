@@ -22,6 +22,7 @@ import {
   LogOut,
   MemoryStick,
   Menu,
+  Monitor,
   Moon,
   MoreHorizontal,
   Package,
@@ -62,6 +63,7 @@ export function Icon({
 export const Icons = {
   Home,
   Stream: Radio,
+  Monitor,
   Worlds: Globe2,
   Addons: Package,
   Backups: Archive,

@@ -58,7 +58,8 @@ export function PublicOnly() {
     return <Navigate to="/setup" replace />;
   }
 
-  if (user) {
+  // Admins may stay on /login to configure the lobby TV monitor.
+  if (user && user.role !== "admin") {
     return <Navigate to="/" replace />;
   }
 
