@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -19,6 +21,7 @@ class LobbyTvItemResponse(BaseModel):
 class LobbyTvResponse(BaseModel):
     enabled: bool
     title: str
+    playback_mode: str = "next"
     items: list[LobbyTvItemResponse] = Field(default_factory=list)
     item_count: int = 0
     updated_at: str | None = None
@@ -28,6 +31,7 @@ class LobbyTvResponse(BaseModel):
 class LobbyTvUpdateRequest(BaseModel):
     enabled: bool
     title: str = Field(default="Lobby TV", max_length=128)
+    playback_mode: Literal["manual", "next", "replay"] = "next"
 
 
 class LobbyTvYoutubeAddRequest(BaseModel):

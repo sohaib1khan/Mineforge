@@ -91,7 +91,7 @@ Creating or importing only **adds** a folder. Existing worlds stay put until you
 
 - The **login page** is a public lobby: brand, info, and a shared **Lobby monitor / TV**. The sign-in form stays hidden behind **Members** (key control, top-right) or `#enter`, so random visitors are less likely to spam lockouts.
 - Admins open **Lobby TV** in the sidebar (or `/login`) to build a short **playlist**: add multiple **YouTube** links and/or **upload** MP4/WebM/OGG clips (up to 256&nbsp;MB each, max 20 items). Reorder or remove items from the list. Uploads stay on the MineForge host under app-data, not in git.
-- Viewers use **Prev / Next** on the TV bezel; uploaded clips advance automatically when they finish. Playback autoplays muted so browsers allow it; viewers can unmute on the player controls.
+- Admins pick what happens when a clip ends: **Rotate to next**, **Replay current**, or **Manual only**. Viewers can still use **Prev / Next** on the TV bezel. Playback autoplays muted so browsers allow it; viewers can unmute on the player controls.
 
 ## Server & console (admin)
 

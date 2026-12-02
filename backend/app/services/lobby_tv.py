@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+from sqlalchemy import text
 from sqlmodel import Session, col, select
 
 from app.core.config import Settings
@@ -27,6 +28,11 @@ logger = logging.getLogger(__name__)
 KIND_YOUTUBE = "youtube"
 KIND_UPLOAD = "upload"
 ALLOWED_KINDS = frozenset({KIND_YOUTUBE, KIND_UPLOAD})
+
+PLAYBACK_MANUAL = "manual"
+PLAYBACK_NEXT = "next"
+PLAYBACK_REPLAY = "replay"
+ALLOWED_PLAYBACK = frozenset({PLAYBACK_MANUAL, PLAYBACK_NEXT, PLAYBACK_REPLAY})
 
 _YOUTUBE_HOSTS = frozenset(
     {
@@ -60,16 +66,45 @@ def media_dir(settings: Settings) -> Path:
     return path
 
 
+def _ensure_playback_mode_column(session: Session) -> None:
+    """Add playback_mode on older SQLite DBs that only ran create_all."""
+
+    bind = session.get_bind()
+    if bind is None:
+        return
+    with bind.connect() as conn:
+        rows = conn.execute(text("PRAGMA table_info(lobby_tv_settings)")).fetchall()
+        columns = {str(row[1]) for row in rows}
+        if not columns or "playback_mode" in columns:
+            return
+        conn.execute(
+            text(
+                "ALTER TABLE lobby_tv_settings "
+                "ADD COLUMN playback_mode VARCHAR(16) NOT NULL DEFAULT 'next'"
+            )
+        )
+        conn.commit()
+    logger.info("Added lobby_tv_settings.playback_mode column")
+
+
 def get_or_create_settings(session: Session) -> LobbyTvSettings:
     """Return the singleton lobby TV row, creating defaults if needed."""
 
+    _ensure_playback_mode_column(session)
     row = session.get(LobbyTvSettings, 1)
     if row is not None:
+        mode = getattr(row, "playback_mode", None) or PLAYBACK_NEXT
+        if mode not in ALLOWED_PLAYBACK:
+            row.playback_mode = PLAYBACK_NEXT
+            session.add(row)
+            session.commit()
+            session.refresh(row)
         return row
     row = LobbyTvSettings(
         id=1,
         enabled=False,
         title="Lobby TV",
+        playback_mode=PLAYBACK_NEXT,
         source_type="none",
         youtube_url="",
         media_filename=None,
@@ -114,16 +149,29 @@ def extract_youtube_id(url: str) -> str | None:
     return None
 
 
-def youtube_embed_url(url: str) -> str | None:
-    """Build a privacy-enhanced autoplay embed URL, or None if invalid."""
+def youtube_embed_url(url: str, *, playback_mode: str = PLAYBACK_NEXT) -> str | None:
+    """Build a privacy-enhanced autoplay embed URL, or None if invalid.
+
+    enablejsapi lets the lobby monitor detect clip end without loading the
+    YouTube IFrame API script (blocked by CSP). Replay mode also sets loop.
+    """
 
     video_id = extract_youtube_id(url)
     if not video_id:
         return None
-    return (
-        "https://www.youtube-nocookie.com/embed/"
-        f"{video_id}?autoplay=1&mute=1&rel=0&modestbranding=1&playsinline=1"
-    )
+    params = [
+        "autoplay=1",
+        "mute=1",
+        "rel=0",
+        "modestbranding=1",
+        "playsinline=1",
+        "enablejsapi=1",
+    ]
+    if playback_mode == PLAYBACK_REPLAY:
+        # YouTube only honors loop when playlist includes the same video id.
+        params.append("loop=1")
+        params.append(f"playlist={video_id}")
+    return "https://www.youtube-nocookie.com/embed/" f"{video_id}?{'&'.join(params)}"
 
 
 def list_items(session: Session) -> list[LobbyTvItem]:
@@ -193,11 +241,11 @@ def _migrate_legacy_if_needed(session: Session, settings: Settings) -> None:
         logger.info("Migrated legacy lobby TV source into playlist")
 
 
-def _item_payload(item: LobbyTvItem) -> dict[str, Any]:
+def _item_payload(item: LobbyTvItem, *, playback_mode: str) -> dict[str, Any]:
     embed = None
     media_url = None
     if item.kind == KIND_YOUTUBE:
-        embed = youtube_embed_url(item.youtube_url)
+        embed = youtube_embed_url(item.youtube_url, playback_mode=playback_mode)
     if item.kind == KIND_UPLOAD and item.media_filename and item.id is not None:
         media_url = f"/api/lobby-tv/media/{item.id}"
     return {
@@ -213,10 +261,14 @@ def _item_payload(item: LobbyTvItem) -> dict[str, Any]:
 
 
 def _public_payload(session: Session, row: LobbyTvSettings) -> dict[str, Any]:
-    items = [_item_payload(item) for item in list_items(session)]
+    mode = getattr(row, "playback_mode", None) or PLAYBACK_NEXT
+    if mode not in ALLOWED_PLAYBACK:
+        mode = PLAYBACK_NEXT
+    items = [_item_payload(item, playback_mode=mode) for item in list_items(session)]
     return {
         "enabled": bool(row.enabled),
         "title": row.title or "Lobby TV",
+        "playback_mode": mode,
         "items": items,
         "item_count": len(items),
         "updated_at": row.updated_at.isoformat() if row.updated_at else None,
@@ -237,17 +289,21 @@ def update_lobby_tv(
     *,
     enabled: bool,
     title: str,
+    playback_mode: str,
     user_id: int,
     ip: str | None,
 ) -> dict[str, Any]:
-    """Save lobby TV title/enabled (admin). Playlist items are managed separately.
+    """Save lobby TV title/enabled/playback (admin). Playlist items are separate.
 
     Raises:
-        AppError: enabling with an empty playlist.
+        AppError: enabling with an empty playlist or invalid playback mode.
     """
 
     _migrate_legacy_if_needed(session, settings)
     cleaned_title = (title or "Lobby TV").strip()[:128] or "Lobby TV"
+    mode = (playback_mode or PLAYBACK_NEXT).strip().lower()
+    if mode not in ALLOWED_PLAYBACK:
+        raise AppError("playback_mode must be manual, next, or replay")
     row = get_or_create_settings(session)
     items = list_items(session)
     want_enabled = bool(enabled)
@@ -255,18 +311,28 @@ def update_lobby_tv(
         raise AppError("Add at least one video before turning the lobby TV on")
     row.enabled = want_enabled
     row.title = cleaned_title
+    row.playback_mode = mode
     row.updated_at = _utcnow()
     session.add(row)
     record_audit(
         session,
         action="lobby_tv.update",
         user_id=user_id,
-        details={"enabled": row.enabled, "item_count": len(items)},
+        details={
+            "enabled": row.enabled,
+            "playback_mode": row.playback_mode,
+            "item_count": len(items),
+        },
         ip=ip,
     )
     session.commit()
     session.refresh(row)
-    logger.info("Lobby TV updated enabled=%s items=%s", row.enabled, len(items))
+    logger.info(
+        "Lobby TV updated enabled=%s playback=%s items=%s",
+        row.enabled,
+        row.playback_mode,
+        len(items),
+    )
     payload = _public_payload(session, row)
     payload["note"] = "Lobby TV settings saved."
     return payload

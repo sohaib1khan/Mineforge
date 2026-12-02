@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Icon, Icons } from "../../components/icons";
@@ -13,11 +13,38 @@ import {
   updateLobbyTv,
   uploadLobbyTv,
 } from "../../lib/api";
-import type { LobbyTvItem, LobbyTvResponse, LobbyTvUpdate } from "../../lib/types";
+import type {
+  LobbyTvItem,
+  LobbyTvPlaybackMode,
+  LobbyTvResponse,
+  LobbyTvUpdate,
+} from "../../lib/types";
 
 type Props = {
   isAdmin: boolean;
 };
+
+const PLAYBACK_OPTIONS: Array<{
+  id: LobbyTvPlaybackMode;
+  label: string;
+  detail: string;
+}> = [
+  {
+    id: "next",
+    label: "Rotate to next",
+    detail: "When a clip ends, play the next item (loops the playlist).",
+  },
+  {
+    id: "replay",
+    label: "Replay current",
+    detail: "When a clip ends, restart the same video.",
+  },
+  {
+    id: "manual",
+    label: "Manual only",
+    detail: "Stop at the end — use Prev / Next yourself.",
+  },
+];
 
 export function LobbyMonitor({ isAdmin }: Props) {
   const queryClient = useQueryClient();
@@ -25,9 +52,11 @@ export function LobbyMonitor({ isAdmin }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [title, setTitle] = useState("Lobby TV");
   const [enabled, setEnabled] = useState(false);
+  const [playbackMode, setPlaybackMode] = useState<LobbyTvPlaybackMode>("next");
   const [youtubeUrl, setYoutubeUrl] = useState("");
   const [youtubeLabel, setYoutubeLabel] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
+  const [mediaEpoch, setMediaEpoch] = useState(0);
 
   const query = useQuery({
     queryKey: ["lobby-tv"],
@@ -35,6 +64,7 @@ export function LobbyMonitor({ isAdmin }: Props) {
       const data = await fetchLobbyTv();
       setTitle(data.title);
       setEnabled(data.enabled);
+      setPlaybackMode(normalizePlaybackMode(data.playback_mode));
       return data;
     },
     refetchInterval: 20_000,
@@ -42,6 +72,7 @@ export function LobbyMonitor({ isAdmin }: Props) {
 
   const items = query.data?.items ?? [];
   const itemCount = items.length;
+  const mode = normalizePlaybackMode(query.data?.playback_mode ?? playbackMode);
 
   useEffect(() => {
     if (itemCount === 0) {
@@ -124,7 +155,7 @@ export function LobbyMonitor({ isAdmin }: Props) {
 
   function onSave(event: FormEvent) {
     event.preventDefault();
-    saveMutation.mutate({ enabled, title });
+    saveMutation.mutate({ enabled, title, playback_mode: playbackMode });
   }
 
   function onAddYoutube(event: FormEvent) {
@@ -132,14 +163,35 @@ export function LobbyMonitor({ isAdmin }: Props) {
     youtubeMutation.mutate();
   }
 
+  function bumpMedia() {
+    setMediaEpoch((value) => value + 1);
+  }
+
   function goNext() {
     if (itemCount === 0) return;
+    if (itemCount === 1) {
+      bumpMedia();
+      return;
+    }
     setActiveIndex((current) => (current + 1) % itemCount);
   }
 
   function goPrev() {
     if (itemCount === 0) return;
+    if (itemCount === 1) {
+      bumpMedia();
+      return;
+    }
     setActiveIndex((current) => (current - 1 + itemCount) % itemCount);
+  }
+
+  function handleClipEnded() {
+    if (mode === "manual") return;
+    if (mode === "replay") {
+      bumpMedia();
+      return;
+    }
+    goNext();
   }
 
   const data = query.data;
@@ -164,9 +216,11 @@ export function LobbyMonitor({ isAdmin }: Props) {
         loading={query.isLoading}
         activeItem={activeItem}
         activeIndex={activeIndex}
+        mediaEpoch={mediaEpoch}
+        playbackMode={mode}
         onPrev={goPrev}
         onNext={goNext}
-        onEnded={goNext}
+        onEnded={handleClipEnded}
       />
 
       {isAdmin ? (
@@ -196,6 +250,31 @@ export function LobbyMonitor({ isAdmin }: Props) {
                 onChange={(event) => setEnabled(event.target.checked)}
               />
             </label>
+
+            <fieldset className="space-y-2">
+              <legend className="font-pixel text-[11px] tracking-wide text-muted">
+                When a video ends
+              </legend>
+              {PLAYBACK_OPTIONS.map((option) => (
+                <label
+                  key={option.id}
+                  className="flex cursor-pointer items-start gap-2 text-sm"
+                >
+                  <input
+                    type="radio"
+                    className="mt-1"
+                    name="lobby_tv_playback"
+                    checked={playbackMode === option.id}
+                    onChange={() => setPlaybackMode(option.id)}
+                  />
+                  <span>
+                    <span className="block text-text">{option.label}</span>
+                    <span className="block text-xs text-muted">{option.detail}</span>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+
             <Button type="submit" disabled={saveMutation.isPending}>
               {saveMutation.isPending ? "Saving…" : "Save TV settings"}
             </Button>
@@ -252,7 +331,10 @@ export function LobbyMonitor({ isAdmin }: Props) {
               moveMutation.isPending ||
               uploadMutation.isPending
             }
-            onPlay={(index) => setActiveIndex(index)}
+            onPlay={(index) => {
+              setActiveIndex(index);
+              bumpMedia();
+            }}
             onRemove={(id) => removeMutation.mutate(id)}
             onMove={(id, direction) => moveMutation.mutate({ itemId: id, direction })}
           />
@@ -267,6 +349,13 @@ export function LobbyMonitor({ isAdmin }: Props) {
       ) : null}
     </section>
   );
+}
+
+function normalizePlaybackMode(value: string | undefined): LobbyTvPlaybackMode {
+  if (value === "manual" || value === "replay" || value === "next") {
+    return value;
+  }
+  return "next";
 }
 
 function PlaylistEditor({
@@ -354,6 +443,8 @@ function MonitorFrame({
   loading,
   activeItem,
   activeIndex,
+  mediaEpoch,
+  playbackMode,
   onPrev,
   onNext,
   onEnded,
@@ -362,10 +453,13 @@ function MonitorFrame({
   loading: boolean;
   activeItem: LobbyTvItem | undefined;
   activeIndex: number;
+  mediaEpoch: number;
+  playbackMode: LobbyTvPlaybackMode;
   onPrev: () => void;
   onNext: () => void;
   onEnded: () => void;
 }) {
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const itemCount = data?.items.length ?? 0;
   const playing =
     Boolean(data?.enabled) &&
@@ -374,6 +468,66 @@ function MonitorFrame({
       ((activeItem.kind === "youtube" && activeItem.youtube_embed_url) ||
         (activeItem.kind === "upload" && activeItem.media_url)),
     );
+
+  useEffect(() => {
+    if (
+      !playing ||
+      activeItem?.kind !== "youtube" ||
+      playbackMode === "manual" ||
+      playbackMode === "replay"
+    ) {
+      // Replay uses YouTube loop=1 in the embed URL; no end handler needed.
+      return;
+    }
+
+    function onMessage(event: MessageEvent) {
+      if (typeof event.origin !== "string" || !event.origin.includes("youtube.com")) {
+        return;
+      }
+      let payload: { event?: string; info?: number | string } | null = null;
+      if (typeof event.data === "string") {
+        try {
+          payload = JSON.parse(event.data) as {
+            event?: string;
+            info?: number | string;
+          };
+        } catch {
+          return;
+        }
+      } else if (event.data && typeof event.data === "object") {
+        payload = event.data as { event?: string; info?: number | string };
+      }
+      if (!payload || payload.event !== "onStateChange") return;
+      // 0 = ended
+      if (Number(payload.info) === 0) {
+        onEnded();
+      }
+    }
+
+    window.addEventListener("message", onMessage);
+
+    const frame = iframeRef.current;
+    const timer = window.setTimeout(() => {
+      if (!frame?.contentWindow) return;
+      frame.contentWindow.postMessage(
+        JSON.stringify({ event: "listening", id: activeItem?.id ?? 1 }),
+        "*",
+      );
+      frame.contentWindow.postMessage(
+        JSON.stringify({
+          event: "command",
+          func: "addEventListener",
+          args: ["onStateChange"],
+        }),
+        "*",
+      );
+    }, 800);
+
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("message", onMessage);
+    };
+  }, [playing, activeItem?.id, activeItem?.kind, playbackMode, mediaEpoch, onEnded]);
 
   return (
     <div className="mf-lobby-tv">
@@ -408,7 +562,8 @@ function MonitorFrame({
           activeItem?.kind === "youtube" &&
           activeItem.youtube_embed_url ? (
             <iframe
-              key={`yt-${activeItem.id}`}
+              key={`yt-${activeItem.id}-${mediaEpoch}`}
+              ref={iframeRef}
               title={activeItem.label || data.title || "Lobby TV"}
               src={activeItem.youtube_embed_url}
               className="absolute inset-0 h-full w-full border-0"
@@ -423,14 +578,15 @@ function MonitorFrame({
           activeItem?.kind === "upload" &&
           activeItem.media_url ? (
             <video
-              key={`up-${activeItem.id}-${data.updated_at ?? ""}`}
+              key={`up-${activeItem.id}-${mediaEpoch}-${data.updated_at ?? ""}`}
               className="absolute inset-0 h-full w-full object-contain"
               src={activeItem.media_url}
               controls
               autoPlay
               muted
               playsInline
-              onEnded={onEnded}
+              loop={playbackMode === "replay"}
+              onEnded={playbackMode === "replay" ? undefined : onEnded}
             />
           ) : null}
 

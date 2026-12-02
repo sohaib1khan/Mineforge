@@ -146,7 +146,10 @@ def test_playlist_next_remove_and_toggle(app_data_dir: Path) -> None:
             settings,
             enabled=False,
             title="Lobby TV",
+            playback_mode="replay",
             user_id=1,
             ip=None,
         )
         assert off["enabled"] is False
+        assert off["playback_mode"] == "replay"
+        assert "loop=1" in (off["items"][0]["youtube_embed_url"] or "")

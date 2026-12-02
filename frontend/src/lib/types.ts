@@ -125,9 +125,12 @@ export type LobbyTvItem = {
   media_content_type?: string | null;
 };
 
+export type LobbyTvPlaybackMode = "manual" | "next" | "replay";
+
 export type LobbyTvResponse = {
   enabled: boolean;
   title: string;
+  playback_mode: LobbyTvPlaybackMode | string;
   items: LobbyTvItem[];
   item_count: number;
   updated_at?: string | null;
@@ -137,6 +140,7 @@ export type LobbyTvResponse = {
 export type LobbyTvUpdate = {
   enabled: boolean;
   title: string;
+  playback_mode: LobbyTvPlaybackMode;
 };
 
 export type LobbyTvYoutubeAdd = {

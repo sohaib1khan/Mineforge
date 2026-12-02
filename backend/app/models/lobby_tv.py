@@ -15,6 +15,8 @@ class LobbyTvSettings(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     enabled: bool = Field(default=False)
     title: str = Field(default="Lobby TV", max_length=128)
+    # When a clip ends: manual, next (rotate playlist), or replay (loop current).
+    playback_mode: str = Field(default="next", max_length=16)
     # Legacy single-source fields kept so older DBs still load; playlist is authoritative.
     source_type: str = Field(default="none", max_length=16)
     youtube_url: str = Field(default="", max_length=512)
