@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Icon, Icons } from "../../components/icons";
@@ -19,6 +19,7 @@ import type {
   LobbyTvResponse,
   LobbyTvUpdate,
 } from "../../lib/types";
+import { LobbyYoutubePlayer, resolveYoutubeVideoId } from "./LobbyYoutubePlayer";
 
 type Props = {
   isAdmin: boolean;
@@ -458,75 +459,18 @@ function MonitorFrame({
   onNext: () => void;
   onEnded: () => void;
 }) {
-  const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const itemCount = data?.items.length ?? 0;
+  const youtubeId =
+    activeItem?.kind === "youtube"
+      ? resolveYoutubeVideoId(activeItem.youtube_url, activeItem.youtube_embed_url)
+      : null;
   const playing =
     Boolean(data?.enabled) &&
     Boolean(
       activeItem &&
-      ((activeItem.kind === "youtube" && activeItem.youtube_embed_url) ||
+      ((activeItem.kind === "youtube" && youtubeId) ||
         (activeItem.kind === "upload" && activeItem.media_url)),
     );
-
-  useEffect(() => {
-    if (
-      !playing ||
-      activeItem?.kind !== "youtube" ||
-      playbackMode === "manual" ||
-      playbackMode === "replay"
-    ) {
-      // Replay uses YouTube loop=1 in the embed URL; no end handler needed.
-      return;
-    }
-
-    function onMessage(event: MessageEvent) {
-      if (typeof event.origin !== "string" || !event.origin.includes("youtube.com")) {
-        return;
-      }
-      let payload: { event?: string; info?: number | string } | null = null;
-      if (typeof event.data === "string") {
-        try {
-          payload = JSON.parse(event.data) as {
-            event?: string;
-            info?: number | string;
-          };
-        } catch {
-          return;
-        }
-      } else if (event.data && typeof event.data === "object") {
-        payload = event.data as { event?: string; info?: number | string };
-      }
-      if (!payload || payload.event !== "onStateChange") return;
-      // 0 = ended
-      if (Number(payload.info) === 0) {
-        onEnded();
-      }
-    }
-
-    window.addEventListener("message", onMessage);
-
-    const frame = iframeRef.current;
-    const timer = window.setTimeout(() => {
-      if (!frame?.contentWindow) return;
-      frame.contentWindow.postMessage(
-        JSON.stringify({ event: "listening", id: activeItem?.id ?? 1 }),
-        "*",
-      );
-      frame.contentWindow.postMessage(
-        JSON.stringify({
-          event: "command",
-          func: "addEventListener",
-          args: ["onStateChange"],
-        }),
-        "*",
-      );
-    }, 800);
-
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener("message", onMessage);
-    };
-  }, [playing, activeItem?.id, activeItem?.kind, playbackMode, mediaEpoch, onEnded]);
 
   return (
     <div className="mf-lobby-tv">
@@ -556,19 +500,13 @@ function MonitorFrame({
             </p>
           ) : null}
 
-          {!loading &&
-          data?.enabled &&
-          activeItem?.kind === "youtube" &&
-          activeItem.youtube_embed_url ? (
-            <iframe
+          {!loading && data?.enabled && activeItem?.kind === "youtube" && youtubeId ? (
+            <LobbyYoutubePlayer
               key={`yt-${activeItem.id}-${mediaEpoch}`}
-              ref={iframeRef}
+              videoId={youtubeId}
               title={activeItem.label || data.title || "Lobby TV"}
-              src={activeItem.youtube_embed_url}
-              className="absolute inset-0 h-full w-full border-0"
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-              allowFullScreen
-              referrerPolicy="strict-origin-when-cross-origin"
+              loop={playbackMode === "replay"}
+              onEnded={onEnded}
             />
           ) : null}
 
