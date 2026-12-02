@@ -188,7 +188,7 @@
   .mf-lobby-tv__splash {
     position: absolute;
     inset: 0;
-    z-index: 3;
+    z-index: 20;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -196,9 +196,11 @@
     gap: 0.85rem;
     padding: 1.25rem;
     text-align: center;
+    transform: translateZ(0);
+    isolation: isolate;
     background: radial-gradient(
       ellipse at center,
-      color-mix(in srgb, #1a2a18 88%, transparent) 0%,
+      color-mix(in srgb, #1a2a18 92%, transparent) 0%,
       #050705 72%
     );
     animation: mf-tv-splash-in 520ms var(--ease-out) both;
@@ -222,6 +224,19 @@
   .mf-lobby-tv__splash-copy p + p {
     margin-top: 0.35rem;
     color: #cbb892;
+  }
+
+  .mf-lobby-tv__splash-skip {
+    margin-top: 0.35rem;
+    border: 2px solid #1a1510;
+    background: linear-gradient(180deg, #6fbf4e 0%, #4e8f35 100%);
+    color: #102010;
+    font-family: var(--font-pixel, monospace);
+    font-size: 10px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    padding: 0.45rem 0.7rem;
+    box-shadow: 0 2px 0 #1a1510;
   }
 
   .mf-lobby-tv__static {

@@ -501,24 +501,30 @@ function MonitorFrame({
     activeItem?.kind === "youtube"
       ? resolveYoutubeVideoId(activeItem.youtube_url, activeItem.youtube_embed_url)
       : null;
-  const [splashPhase, setSplashPhase] = useState<"pending" | "show" | "done">(
-    "pending",
-  );
-  const splashStarted = useRef(false);
+  const [splashPhase, setSplashPhase] = useState<"idle" | "show" | "done">("idle");
+  const splashPhaseRef = useRef(splashPhase);
+  splashPhaseRef.current = splashPhase;
 
   useEffect(() => {
-    if (!data || loading) return;
-    if (splashStarted.current) return;
-    splashStarted.current = true;
-    const shouldSplash = Boolean(data.enabled && data.splash_enabled);
+    if (loading || !data) return;
+
+    // Missing splash_enabled (older cached payloads) should still greet.
+    const shouldSplash = Boolean(data.enabled) && data.splash_enabled !== false;
     if (!shouldSplash) {
       setSplashPhase("done");
       return;
     }
+    if (splashPhaseRef.current === "done") return;
+
     setSplashPhase("show");
-    const fadeTimer = window.setTimeout(() => setSplashPhase("done"), 4800);
-    return () => window.clearTimeout(fadeTimer);
-  }, [data, loading]);
+    const fadeTimer = window.setTimeout(() => {
+      setSplashPhase("done");
+    }, 5500);
+
+    return () => {
+      window.clearTimeout(fadeTimer);
+    };
+  }, [loading, data?.enabled, data?.splash_enabled]);
 
   const showSplash = splashPhase === "show";
   const mediaReady = splashPhase === "done";
@@ -618,6 +624,13 @@ function MonitorFrame({
                   <p key={line}>{line}</p>
                 ))}
               </div>
+              <button
+                type="button"
+                className="mf-lobby-tv__splash-skip"
+                onClick={() => setSplashPhase("done")}
+              >
+                Tap to continue
+              </button>
             </div>
           ) : null}
         </div>
